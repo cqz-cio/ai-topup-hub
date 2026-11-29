@@ -330,8 +330,8 @@ func (a *ACGFakaAdapter) quote(ctx context.Context, code string, quantity int) (
 		return decimal.Zero, err
 	}
 	amount, err := decimal.NewFromString(string(quote.Price))
-	if err != nil || !amount.GreaterThan(decimal.Zero) || quote.Currency != "CNY" {
-		return decimal.Zero, errors.New("acg-faka returned an invalid price or unsupported currency")
+	if err != nil || !amount.GreaterThan(decimal.Zero) {
+		return decimal.Zero, errors.New("acg-faka returned an invalid price")
 	}
 	return amount, nil
 }
@@ -496,7 +496,7 @@ func (a *ACGFakaAdapter) GetOrderByReference(ctx context.Context, orderNo string
 	return result, err
 }
 
-var acgCNYAmount = regexp.MustCompile(`^[0-9]{1,16}(\.[0-9]{1,2})?$`)
+var acgBalanceAmount = regexp.MustCompile(`^[0-9]{1,16}(\.[0-9]{1,2})?$`)
 
 func (a *ACGFakaAdapter) GetOrderWithAmountByReference(ctx context.Context, orderNo string) (*UpstreamOrderDetail, error) {
 	// Authenticate ownership before querying the public payment-state endpoint.
@@ -521,13 +521,10 @@ func (a *ACGFakaAdapter) GetOrderWithAmountByReference(ctx context.Context, orde
 	if string(state.OrderNo) != orderNo || state.Status == nil || *state.Status != 1 || *query.Status != *state.Status {
 		return nil, errors.New("acg-faka amount response does not identify the same paid order")
 	}
-	// This adapter only purchases CNY. Reject an explicit conflicting currency.
-	for _, currency := range []string{state.Currency, state.CurrencyCode} {
-		if currency != "" && currency != "CNY" {
-			return nil, errors.New("acg-faka amount response has an unsupported currency")
-		}
-	}
-	if !acgCNYAmount.MatchString(string(state.Amount)) {
+	// Purchases are settled from the supplier's prepaid balance. Currency labels
+	// are informational and may change independently of the numeric balance-unit
+	// amount, so they must not block delivery or financial reconciliation.
+	if !acgBalanceAmount.MatchString(string(state.Amount)) {
 		return nil, errors.New("acg-faka amount response is missing or invalid")
 	}
 	amount, err := decimal.NewFromString(string(state.Amount))

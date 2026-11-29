@@ -40,6 +40,7 @@ func TestACGFakaSignatureMatchesPHPDecodedSortedForm(t *testing.T) {
 
 type acgFixture struct {
 	balance, price, stock string
+	currency              string
 	config, widget        any
 	delivery              int
 	tradeCount            int
@@ -81,7 +82,11 @@ func testACGFakaAdapter(t *testing.T, fixture *acgFixture) *ACGFakaAdapter {
 		case "/shared/commodity/item":
 			data = product
 		case "/shared/commodity/valuation":
-			data = map[string]any{"price": fixture.price, "currency_code": "CNY"}
+			currency := fixture.currency
+			if currency == "" {
+				currency = "CNY"
+			}
+			data = map[string]any{"price": fixture.price, "currency_code": currency}
 		case "/shared/commodity/stock":
 			data = map[string]any{"stock": fixture.stock}
 		case "/shared/commodity/trade":
@@ -167,6 +172,27 @@ func TestACGFakaMerchantPriceInventoryAndImmediateCard(t *testing.T) {
 	detail, err := adapter.GetOrderByReference(context.Background(), result.OrderNo)
 	if err != nil || detail.Status != "delivered" || fixture.queryNo != result.OrderNo {
 		t.Fatalf("order number was not preserved: %#v %v", detail, err)
+	}
+}
+
+func TestACGFakaUsesSupplierBalanceQuoteRegardlessOfCurrency(t *testing.T) {
+	t.Setenv("UPSTREAM_PURCHASE_ENABLED", "true") // Purchases terminate at the test TLS server.
+	fixture := &acgFixture{
+		balance: "100.00", price: "15.92", currency: "USD", stock: "8", config: []any{}, widget: []any{},
+		tradeResponse: map[string]any{"code": 200, "data": map[string]any{
+			"tradeNo": "USD-BALANCE-ORDER", "amount": "15.92", "secret": "USD-BALANCE-CARD",
+		}},
+	}
+	adapter := testACGFakaAdapter(t, fixture)
+	product, err := adapter.GetProduct(context.Background(), 4)
+	if err != nil || product.PriceAmount != "15.92" || product.SKUs[0].StockQuantity != 8 {
+		t.Fatalf("non-CNY balance quote was not readable: product=%#v err=%v", product, err)
+	}
+	result, err := adapter.CreateOrder(context.Background(), CreateUpstreamOrderReq{
+		SKUID: 4, Quantity: 1, DownstreamOrderNo: "DJ-USD-1", MaxAmount: "15.92", Currency: "CNY",
+	})
+	if err != nil || result == nil || !result.OK || result.Fulfillment == nil || result.Fulfillment.Payload != "USD-BALANCE-CARD" || fixture.tradeCount != 1 {
+		t.Fatalf("non-CNY balance purchase failed: result=%#v err=%v trades=%d", result, err, fixture.tradeCount)
 	}
 }
 
@@ -302,6 +328,17 @@ func TestACGFakaReconciliationUsesOriginalPaidAmount(t *testing.T) {
 	}
 }
 
+func TestACGFakaReconciliationIgnoresSupplierCurrencyLabel(t *testing.T) {
+	fixture := &acgFixture{stateResponse: map[string]any{"code": 200, "data": map[string]any{
+		"trade_no": "00123", "amount": "15.92", "status": 1, "currency": "USD", "currency_code": "USD",
+	}}}
+	adapter := testACGFakaAdapter(t, fixture)
+	detail, err := adapter.GetOrderWithAmountByReference(context.Background(), "00123")
+	if err != nil || detail == nil || detail.Amount != "15.92" || detail.Status != "delivered" {
+		t.Fatalf("supplier currency label blocked reconciliation: detail=%+v err=%v", detail, err)
+	}
+}
+
 func TestACGFakaReconciliationRejectsUnverifiableAmount(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -321,8 +358,6 @@ func TestACGFakaReconciliationRejectsUnverifiableAmount(t *testing.T) {
 		{"missing paid state", func(d map[string]any) { delete(d, "status") }},
 		{"unpaid state", func(d map[string]any) { d["status"] = 0 }},
 		{"invalid state", func(d map[string]any) { d["status"] = 2 }},
-		{"different currency", func(d map[string]any) { d["currency"] = "USD" }},
-		{"conflicting currency code", func(d map[string]any) { d["currency"] = "CNY"; d["currency_code"] = "USD" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			data := map[string]any{"trade_no": "00123", "amount": "107.50", "status": 1}

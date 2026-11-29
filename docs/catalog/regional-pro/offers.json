@@ -1,0 +1,171 @@
+[
+  {
+    "product_id": 30,
+    "sku_id": 30,
+    "mapping_id": 2,
+    "slug": "chatgpt-plus-code",
+    "tier": "Plus",
+    "complete_region_info": true,
+    "neutral_title": "ChatGPT Plus 兑换码｜自动发码",
+    "offers": [
+      {
+        "id": 5,
+        "region": "ph",
+        "category_id": 4,
+        "category_name": "ChatGpt 菲律宾",
+        "code": "ELP3319ff74add13eba3f138625ec68e6ff",
+        "title": "ChatGPT Plus 新老号（到期）开通 质保一个月",
+        "terms_sha256": "169d7b97c4d5ea68efa33e9e3ad5210810d14934f0972f09a957046ce1a3adeb",
+        "cover": "/catalog-products/qzweb/plus-20261001.svg"
+      },
+      {
+        "id": 110,
+        "region": "eg",
+        "category_id": 17,
+        "category_name": "ChatGPT 埃及",
+        "code": "ellaix_plus_eg_20261024",
+        "title": "ChatGPT Plus 兑换码｜渠道三（埃及）",
+        "terms_sha256": "ab0bbae165c371b16a31287ef832c5a5dc20eab97f5bacf95f9012387193f810",
+        "cover": "/catalog-products/qzweb/plus-20261001.svg"
+      },
+      {
+        "id": 93,
+        "region": "us",
+        "category_id": 28,
+        "category_name": "ChatGPT 美区",
+        "code": "ellaix_plus_us_20261021",
+        "title": "ChatGPT Plus 新老号（到期）开通 质保一个月｜渠道四（美区）",
+        "terms_sha256": "63138863cf3204341b263e577ee65fe75a62feefbd4ad53722e7961eeecfdf84",
+        "cover": "/catalog-products/qzweb/plus-20261001.svg"
+      }
+    ]
+  },
+  {
+    "product_id": 37,
+    "sku_id": 37,
+    "mapping_id": 9,
+    "slug": "chatgpt-pro-100-egypt",
+    "tier": 100,
+    "offers": [
+      {
+        "id": 92,
+        "region": "eg",
+        "category_id": 17,
+        "category_name": "ChatGPT 埃及",
+        "code": "ellaix_pro_5x_eg_20261021",
+        "title": "ChatGPT Pro100 兑换码｜渠道三（埃及）",
+        "terms_sha256": "c9d335268f19e55ce758036d84751af395cff2e47dca0de1a69d7018838cd012",
+        "cover": "/catalog-products/pro-usd-20261111/pro-100-eg.svg"
+      },
+      {
+        "id": 57,
+        "region": "cl",
+        "category_id": 9,
+        "category_name": "ChatGPT 智利",
+        "code": "ELP7fe8c47eba11fc1294e15e9b3ed31451",
+        "title": "ChatGPT Pro100新老号(到期)开通 质保一个月｜智利",
+        "terms_sha256": "e54a70ebb8dfca815b49d212d7f835f8cd3eb2e1e83f69846f12e4d6a0489c03",
+        "cover": "/uploads/catalog/ellaix-auto/pro-100-cl-8e700e2d5edf.svg"
+      },
+      {
+        "id": 6,
+        "region": "ph",
+        "category_id": 4,
+        "category_name": "ChatGpt 菲律宾",
+        "code": "ELPed01388f81a6fcac721c576c865ad41a",
+        "title": "ChatGPT Pro100新老(到期)开通 质保一个月",
+        "terms_sha256": "531d01e0b2932f9d9ae458f0ca65a10ffd83ac3ee35e285c6261ed8eb3f91c82",
+        "cover": "/catalog-products/pro-usd-20261111/pro-100-ph.svg"
+      },
+      {
+        "id": 94,
+        "region": "us",
+        "category_id": 28,
+        "category_name": "ChatGPT 美区",
+        "code": "ellaix_pro_5x_us_20261021",
+        "title": "ChatGPT Pro100新老(到期)开通 质保一个月｜渠道四（美区）",
+        "terms_sha256": "e54a70ebb8dfca815b49d212d7f835f8cd3eb2e1e83f69846f12e4d6a0489c03",
+        "cover": "/uploads/catalog/ellaix-auto/pro-100-us-a7d69062a60b.svg"
+      }
+    ]
+  },
+  {
+    "product_id": 31,
+    "sku_id": 31,
+    "mapping_id": 3,
+    "slug": "chatgpt-pro-200-ph",
+    "tier": 200,
+    "complete_region_info": true,
+    "offers": [
+      {
+        "id": 55,
+        "region": "ph",
+        "category_id": 4,
+        "category_name": "ChatGpt 菲律宾",
+        "code": "ELP5fa57853f8bae8def24db19aa96d948f",
+        "title": "ChatGPT Pro200新老号(到期)开通 质保一个月",
+        "terms_sha256": "f56ed4e19387560c82dbb8c88db36e74c2de31ffd01f45469737f579b94cccd1",
+        "cover": "/catalog-products/pro-usd-20261111/pro-200-ph.svg"
+      },
+      {
+        "id": 95,
+        "region": "us",
+        "category_id": 28,
+        "category_name": "ChatGPT 美区",
+        "code": "ellaix_pro_20x_us_20261021",
+        "title": "ChatGPT Pro 200新老号(到期)开通 质保一个月｜渠道四（美区）",
+        "terms_sha256": "67d261d47bec27e9c3006ca04360255e00a8871e3f3c2cb081914555329504f7",
+        "cover": "/uploads/catalog/ellaix-auto/pro-200-us-d4f8e8c4ca04.svg"
+      }
+    ]
+  },
+  {
+    "product_id": 35,
+    "sku_id": 35,
+    "mapping_id": 7,
+    "slug": "chatgpt-pro-500-egypt",
+    "tier": 500,
+    "offers": [
+      {
+        "id": 98,
+        "region": "eg",
+        "category_id": 17,
+        "category_name": "ChatGPT 埃及",
+        "code": "ellaix_pro_50x_eg_20261022",
+        "title": "ChatGPT Pro 50x 兑换码｜渠道三（埃及）",
+        "terms_sha256": "4704b98f25462412ff41186921c165af102197382e57c9979611ea2551db5cb6",
+        "cover": "/catalog-products/pro-usd-20261111/pro-500-eg.svg"
+      },
+      {
+        "id": 58,
+        "region": "cl",
+        "category_id": 9,
+        "category_name": "ChatGPT 智利",
+        "code": "ELP29a2b43f0aec889337842869189ad5f7",
+        "title": "ChatGPT Pro 50x新老号(到期)开通 质保一个月｜智利",
+        "terms_sha256": "7deb814ae4c3c3a84988d69c8b00b5283e03263f91366c3dc156c20e9c042c99",
+        "cover": "/uploads/catalog/ellaix-auto/pro-500-cl-66885b687e3e.svg"
+      },
+      {
+        "id": 56,
+        "region": "ph",
+        "category_id": 4,
+        "category_name": "ChatGpt 菲律宾",
+        "code": "ELP7287d53840c44b9b364b36da89c3de06",
+        "title": "ChatGPT Pro 50x 新老号(到期)开通 质保一个月",
+        "terms_sha256": "f90a6319f566f2dc0aedbdf17b30ccba39c6e5cf12fc902793cb182c0ea9a97e",
+        "cover": "/catalog-products/pro-usd-20261111/pro-500-ph.svg"
+      },
+      {
+        "id": 96,
+        "region": "us",
+        "category_id": 28,
+        "category_name": "ChatGPT 美区",
+        "code": "ellaix_pro_50x_us_20261021",
+        "title": "ChatGPT Pro 50x 新老号(到期)开通 质保一个月｜渠道四（美区）",
+        "terms_sha256": "8a1fb89d7651a0d55b2fe89e7994f7ec4ae0e209587421f5f67a99459177fdda",
+        "cover": "/uploads/catalog/ellaix-auto/pro-500-us-67cff3c31de5.svg"
+      }
+    ]
+  }
+]
