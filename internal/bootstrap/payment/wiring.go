@@ -23,7 +23,7 @@ func New(c *container.Container) Handlers {
 	userOrders := userOrderLookupAdapter{orders: c.OrderService}
 	alerter := exceptionAlerterAdapter{notifications: c.NotificationService}
 
-	latest := paymenttransport.NewLatestHandler(guestOrders, userOrders, pendingLookupAdapter{payments: c.PaymentStore})
+	latest := paymenttransport.NewLatestHandler(guestOrders, userOrders, c.PaymentService)
 	latest.SetPaymentReadiness(c.PaymentService)
 	return Handlers{
 		Latest: latest,

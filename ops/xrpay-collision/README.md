@@ -1,6 +1,6 @@
 # 支付宝 PC 自挂同额冲突检查
 
-2026 年 12 月 15 日在本地检查。新加坡商城当时运行 `20261210-165356`，启用的支付宝支付渠道数为 0，尚无本地开发版的流水去重字段及索引。未发布程序、未创建真实订单，也未进行真实支付。
+以下模拟基于 2026 年 12 月 15 日早期检查时的 `20261210-165356` 版本。当日稍晚，新加坡已更新到 `20261215-175524`，已启用一条支付宝渠道并有流水唯一索引，未见同额占用表。见[当晚的只读复核](../../docs/xrpay-alipay.md)。历史模拟未创建真实订单或进行真实付款。
 
 ## 交叉付款模拟
 
@@ -38,4 +38,4 @@ python3 -I -B monitor.py /path/to/shop.db --hours 24 --grace 300
 
 优先验证收款侧是否有随每笔支付生成且能在原始收款凭证上核对的唯一标识。若无法核验，在创建支付链接时应原子地限制同一收款账户、币种、实付金额只能有一笔有效待付单。后来的顾客等待或换通道。回调、主动补查与迟到付款共用核验逻辑，有歧义的款项先挂起，核对真实收款再发货。只有平台订单号、收款时间或收款金额均不足以独立证实付款归属。
 
-[本机模拟测试源码](../../work/codex-runtime/xrpay-cross-check-20261215/xrpay_cross_check_test.go) · [本机测试日志](../../work/codex-logs/alipay-local-20261215-172311-942495.log)
+当前分支的可复测用例包括[同额并发](../../internal/modules/payment/application/xrpay_amount_test.go)、[支付交付](../../internal/modules/payment/application/xrpay_delivery_test.go)和[补查去重](../../internal/modules/payment/application/xrpay_reconcile_test.go)。

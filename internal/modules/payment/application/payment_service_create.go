@@ -151,12 +151,17 @@ func (s *PaymentService) CreatePayment(input CreatePaymentInput) (*CreatePayment
 				return ErrPaymentCreateFailed
 			}
 			if existing != nil && hasProviderResult(existing) {
-				if s.usesXRPayAlipay(channel) {
+				guarded := s.usesXRPayAlipay(channel)
+				if existing.ProviderPayload["xrpay_alipay"] == true || guarded {
+					if existing.ProviderPayload["xrpay_alipay"] != true || !guarded || !s.xrpayReady() ||
+						existing.ExpiredAt == nil || !existing.ExpiredAt.After(time.Now()) {
+						return paymentdomain.ErrXRPayAmountBusy
+					}
 					owns, err := tx.OwnsXRPayAmount(xrpayAmountKey(existing.Amount.Decimal), existing.ID, time.Now())
 					if err != nil {
 						return ErrPaymentCreateFailed
 					}
-					if !owns {
+					if !owns || existing.ExceptionCode != "" {
 						return paymentdomain.ErrXRPayAmountBusy
 					}
 				}

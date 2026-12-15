@@ -1,6 +1,7 @@
 package contract
 
 import (
+	"context"
 	"time"
 
 	ordercontract "github.com/dujiao-next/internal/modules/order/contract"
@@ -23,6 +24,11 @@ type Store interface {
 	ListAdmin(filter ListFilter) ([]paymentdomain.Payment, int64, error)
 	GetByIDForUpdate(id uint) (*paymentdomain.Payment, error)
 	WithinTransaction(fn func(Transaction) error) error
+}
+
+// XRPayPendingStore is the bounded read used only by the optional XRPay worker.
+type XRPayPendingStore interface {
+	ListXRPayPending(ctx context.Context, afterID uint, now time.Time, limit int) ([]paymentdomain.Payment, error)
 }
 
 // ChannelStore 是支付渠道配置持久化端口。

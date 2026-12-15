@@ -52,6 +52,7 @@ const (
 	PaymentExceptionDuplicateSucceeded   = "duplicate_payment_succeeded"
 	PaymentExceptionClosedOrderSucceeded = "closed_order_payment_succeeded"
 	PaymentExceptionUnderpaidSucceeded   = "underpaid_payment_succeeded"
+	PaymentExceptionXRPayReceiptMismatch = "xrpay_receipt_mismatch"
 )
 
 // 支付提供方常量

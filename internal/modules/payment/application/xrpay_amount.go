@@ -62,6 +62,9 @@ func (s *PaymentService) PrepareCheckoutGuard(channelID uint, useBalance bool) (
 		if !amount.IsPositive() {
 			return nil
 		}
+		if !s.xrpayReady() {
+			return paymentdomain.ErrXRPayAmountBusy
+		}
 		due, _, _ := calculateChannelPaymentAmounts(amount, channel, fee.CustomerFeeEnabled)
 		now := time.Now()
 		return tx.ClaimXRPayAmount(paymentdomain.XRPayAmountHold{
@@ -74,9 +77,48 @@ func xrpayAmountKey(amount decimal.Decimal) string {
 	return "CNY:" + amount.StringFixed(2)
 }
 
+// SetXRPayWatch optionally prevents new checkouts while the Windows receiver
+// is unavailable. Process health is never used as evidence that money arrived.
+func (s *PaymentService) SetXRPayWatch(healthy func() bool) { s.xrpayWatch = healthy }
+
+func (s *PaymentService) xrpayReady() bool {
+	return s.xrpayWatch == nil || s.xrpayWatch()
+}
+
+// A resumed browser session must not display a stale, disputed or unowned QR.
+func (s *PaymentService) GetLatestPendingByOrder(orderID uint, now time.Time) (*paymentdomain.Payment, error) {
+	p, err := s.paymentRepo.GetLatestPendingByOrder(orderID, now)
+	if err != nil || p == nil || p.ProviderPayload["xrpay_alipay"] != true {
+		return p, err
+	}
+	if !s.xrpayReady() || p.ExpiredAt == nil || p.ExceptionCode != "" {
+		return nil, nil
+	}
+	channel, err := s.channelRepo.GetByID(p.ChannelID)
+	if err != nil {
+		return nil, err
+	}
+	if !s.usesXRPayAlipay(channel) || !channel.IsActive {
+		return nil, nil
+	}
+	var owns bool
+	err = s.paymentRepo.WithinTransaction(func(tx paymentcontract.Transaction) error {
+		var lookupErr error
+		owns, lookupErr = tx.OwnsXRPayAmount(xrpayAmountKey(p.Amount.Decimal), p.ID, now)
+		return lookupErr
+	})
+	if err != nil || !owns {
+		return nil, err
+	}
+	return p, nil
+}
+
 // The reservation survives process restarts and is made in the same
 // transaction as the payment, before sending anything to the gateway.
 func (s *PaymentService) claimXRPayPayment(tx paymentcontract.Transaction, p *paymentdomain.Payment) error {
+	if !s.xrpayReady() {
+		return paymentdomain.ErrXRPayAmountBusy
+	}
 	now := time.Now()
 	if p.ExpiredAt == nil || !p.ExpiredAt.After(now) || !p.Amount.Decimal.IsPositive() || p.Currency != "CNY" {
 		return ErrPaymentInvalid

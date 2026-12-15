@@ -21,6 +21,9 @@ func BuildRunner(cfg *config.Config, mode string) (*Runner, error) {
 		return nil, err
 	}
 	dependencies.RuntimeMode = mode
+	if cfg.Order.XRPayWatchEnabled {
+		dependencies.PaymentService.SetXRPayWatch(xrpayWatchHealthy)
+	}
 	if mode == ModeCheckout {
 		// Paid upstream orders remain awaiting fulfillment until procurement is
 		// explicitly enabled. Do not create or enqueue purchases in this mode.
@@ -28,6 +31,9 @@ func BuildRunner(cfg *config.Config, mode string) (*Runner, error) {
 	}
 
 	var services []Service
+	if cfg.Order.XRPayReconcileEnabled && (mode == ModeAll || mode == ModeWorker || mode == ModeCheckout || mode == ModeStorefront) {
+		services = append(services, &xrpayWorker{service: dependencies.PaymentService})
+	}
 	if dependencies.BSCUSDTService != nil && (mode == ModeAll || mode == ModeWorker || mode == ModeCheckout || mode == ModeStorefront) {
 		services = append(services, &bscUSDTWorker{service: dependencies.BSCUSDTService, network: "bsc"})
 	}

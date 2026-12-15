@@ -1,0 +1,11 @@
+[Unit]
+Description=Check XRPay monitor availability every 30 seconds
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=30s
+AccuracySec=1s
+Unit=cardnet-xrwatch.service
+
+[Install]
+WantedBy=timers.target

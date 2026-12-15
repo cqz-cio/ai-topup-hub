@@ -3,10 +3,8 @@ package paymentbootstrap
 import (
 	"errors"
 	"fmt"
-	"time"
 
 	paymentapp "github.com/dujiao-next/internal/modules/payment/application"
-	paymentcontract "github.com/dujiao-next/internal/modules/payment/contract"
 
 	paymentdomain "github.com/dujiao-next/internal/modules/payment/domain"
 
@@ -44,14 +42,6 @@ func (a userOrderLookupAdapter) GetOrderByUserOrderNoForTenant(tenant reseller.T
 func (a userOrderLookupAdapter) GetOrderByUserForTenant(tenant reseller.TenantContext, orderID, userID uint) (*orderdomain.Order, error) {
 	order, err := a.orders.GetOrderByUserForTenant(tenant, orderID, userID)
 	return order, mapTransportError(err)
-}
-
-type pendingLookupAdapter struct {
-	payments paymentcontract.Store
-}
-
-func (a pendingLookupAdapter) GetLatestPendingByOrder(orderID uint, now time.Time) (*paymentdomain.Payment, error) {
-	return a.payments.GetLatestPendingByOrder(orderID, now)
 }
 
 type writerAdapter struct {

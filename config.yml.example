@@ -173,6 +173,9 @@ email:
 
 order:
   payment_expire_minutes: 15
+  # 自挂监控和服务端漏通知补查分别启用，详见 docs/xrpay-alipay.md
+  xrpay_watch_enabled: false
+  xrpay_reconcile_enabled: false
   max_refund_days: 30
 
 reseller:

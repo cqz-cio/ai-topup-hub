@@ -68,6 +68,7 @@ type PaymentService struct {
 	notificationSvc         notificationcontract.NotificationEnqueuer
 	procurementSvc          ProcurementCreator
 	paymentReadiness        PaymentReadiness
+	xrpayWatch              func() bool
 	autoRechargeSvc         ProcurementCreator
 	downstreamCallbackSvc   DownstreamCallbackEnqueuer
 	memberLevelSvc          MemberLevelProgressor

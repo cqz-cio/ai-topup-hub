@@ -41,7 +41,7 @@ func (c *Config) IsXRPay() bool {
 
 func (c *Config) validateXRPay() error {
 	if !c.IsXRPay() {
-		if c.XRPayChannelID != "" {
+		if c.XRPayChannelID != "" || c.XRPayTradeDedup {
 			return ErrConfigInvalid
 		}
 		return nil
@@ -107,8 +107,14 @@ func QueryXRPayOrder(ctx context.Context, cfg *Config, orderNo string) (*XRPayOr
 		return nil, ErrResponseInvalid
 	}
 	order.Receipt = strings.TrimSpace(order.Receipt)
-	if order.Status == "1" && (order.Receipt == "" || order.Receipt == "0" || len(order.Receipt) > 128) {
-		return nil, ErrResponseInvalid
+	if order.Status == "1" {
+		// A provider order number or placeholder cannot identify a separate
+		// Alipay receipt, even when the gateway reports a successful trade.
+		if strings.Trim(order.Receipt, "0") == "" || len(order.Receipt) > 128 ||
+			strings.EqualFold(order.Receipt, "null") || strings.EqualFold(order.Receipt, "undefined") ||
+			order.Receipt == strings.TrimSpace(order.TradeNo) || order.Receipt == order.OrderNo {
+			return nil, ErrResponseInvalid
+		}
 	}
 	return &order, nil
 }

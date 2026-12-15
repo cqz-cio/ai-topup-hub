@@ -71,6 +71,9 @@ type Config struct {
 	Method         string      `json:"method"`              // 支付方式（v2 method）
 	Device         string      `json:"device"`              // 设备类型（v1 device）
 	XRPayChannelID json.Number `json:"xrpay_channel_id,omitempty"`
+	// Legacy setting on the deployed channel. It identifies an XRPay config
+	// but cannot relax the receipt and trade checks for new payments.
+	XRPayTradeDedup bool `json:"xrpay_trade_dedup,omitempty"`
 }
 
 // CreateInput 易支付下单输入

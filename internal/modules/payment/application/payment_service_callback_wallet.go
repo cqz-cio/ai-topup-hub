@@ -152,15 +152,25 @@ func (s *PaymentService) applyWalletRechargePaymentUpdate(payment *paymentdomain
 			lockedPayment.ExpiredAt = &now
 		}
 		if input.xrpayReceiptHash != "" {
+			if recharge.Status != constants.WalletRechargeStatusPending || recharge.PaidAt != nil ||
+				recharge.PaymentID != lockedPayment.ID || recharge.ChannelID != lockedPayment.ChannelID ||
+				recharge.ProviderType != lockedPayment.ProviderType || recharge.ChannelType != lockedPayment.ChannelType ||
+				recharge.Currency != lockedPayment.Currency {
+				return ErrPaymentInvalid
+			}
+			if !recharge.PayableAmount.Decimal.Equal(lockedPayment.Amount.Decimal) ||
+				!recharge.Amount.Decimal.Equal(paymentCoveredOrderAmount(lockedPayment, input.Amount.Decimal)) {
+				return ErrPaymentAmountMismatch
+			}
 			ownsAmount, err := tx.OwnsXRPayAmount(xrpayAmountKey(lockedPayment.Amount.Decimal), lockedPayment.ID, now)
 			if err != nil {
 				return ErrPaymentUpdateFailed
 			}
 			if !ownsAmount || lockedPayment.Status != constants.PaymentStatusPending || lockedPayment.SupersededAt != nil ||
-				(lockedPayment.ExpiredAt != nil && !lockedPayment.ExpiredAt.After(now)) {
+				lockedPayment.ExpiredAt == nil || !lockedPayment.ExpiredAt.After(now) {
 				return ErrPaymentInvalid
 			}
-			lockedPayment.XRPayReceiptHash = &input.xrpayReceiptHash
+			bindXRPayReceipt(lockedPayment, input)
 		}
 		lockedPayment.Status = status
 		lockedPayment.CallbackAt = &now

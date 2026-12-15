@@ -147,7 +147,8 @@ func validateCallbackPaymentFacts(payment *paymentdomain.Payment, businessOrderN
 		return ErrPaymentNotFound
 	}
 	if status == constants.PaymentStatusSuccess && (payment.ProviderPayload["xrpay_alipay"] == true || payment.XRPayReceiptHash != nil || input.xrpayReceiptHash != "") {
-		if input.xrpayReceiptHash == "" || payment.ProviderType != constants.PaymentProviderEpay ||
+		if input.xrpayReceiptHash == "" || payment.ExceptionCode == constants.PaymentExceptionXRPayReceiptMismatch ||
+			payment.ProviderType != constants.PaymentProviderEpay ||
 			payment.ChannelType != constants.PaymentChannelTypeAlipay || payment.ChannelID != input.ChannelID ||
 			payment.GatewayOrderNo != input.OrderNo || !xrpayTradeMatches(payment, input.ProviderRef) ||
 			(payment.XRPayReceiptHash != nil && *payment.XRPayReceiptHash != input.xrpayReceiptHash) {
@@ -303,13 +304,13 @@ func (s *PaymentService) applyPaymentUpdate(payment *paymentdomain.Payment, orde
 			if orderOpen && lockedPayment.SupersededAt == nil && !coveredOnlineAmount.Equal(requiredOnlineAmount) {
 				return ErrPaymentAmountMismatch
 			}
-			lockedPayment.XRPayReceiptHash = &input.xrpayReceiptHash
+			bindXRPayReceipt(lockedPayment, input)
 			ownsAmount, err := tx.OwnsXRPayAmount(xrpayAmountKey(lockedPayment.Amount.Decimal), lockedPayment.ID, now)
 			if err != nil {
 				return ErrPaymentUpdateFailed
 			}
 			if !ownsAmount || lockedPayment.Status != constants.PaymentStatusPending || lockedPayment.SupersededAt != nil ||
-				(lockedPayment.ExpiredAt != nil && !lockedPayment.ExpiredAt.After(now)) ||
+				lockedPayment.ExpiredAt == nil || !lockedPayment.ExpiredAt.After(now) ||
 				(lockedOrder.ExpiresAt != nil && !lockedOrder.ExpiresAt.After(now)) {
 				canFulfillOrder = false
 			}
@@ -322,7 +323,7 @@ func (s *PaymentService) applyPaymentUpdate(payment *paymentdomain.Payment, orde
 			}
 			lockedPayment.PaidAt = &paidAt
 			switch {
-			case underpaid:
+			case underpaid && input.xrpayReceiptHash == "":
 				lockedPayment.ExceptionCode = constants.PaymentExceptionUnderpaidSucceeded
 			case lockedPayment.SupersededAt != nil:
 				lockedPayment.ExceptionCode = constants.PaymentExceptionSupersededSucceeded
@@ -366,7 +367,8 @@ func (s *PaymentService) applyPaymentUpdate(payment *paymentdomain.Payment, orde
 			}
 			orderPaid = true
 		}
-		if underpaid {
+		// An obsolete XRPay link cannot establish ownership of a wallet credit.
+		if underpaid && input.xrpayReceiptHash == "" {
 			// 订单不履约，但用户的钱不能吞：转入余额，用户可用余额补齐后重新支付。
 			if err := s.creditUnderpaidToWallet(tx, lockedOrder, lockedPayment, coveredOnlineAmount, requiredOnlineAmount); err != nil {
 				return err

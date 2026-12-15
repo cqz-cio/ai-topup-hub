@@ -1,0 +1,27 @@
+[Unit]
+Description=Cardnet XRPay signed process report check
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=zhixiang
+Group=zhixiang
+StateDirectory=cardnet-xrwatch
+StateDirectoryMode=0700
+LoadCredential=watch.key:/etc/cardnet-xrwatch/watch.key
+ExecStart=/usr/bin/python3 -I -B /opt/cardnet-xrwatch/watch.py tick
+TimeoutStartSec=27
+TimeoutStopSec=3
+UMask=0077
+MemoryMax=96M
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

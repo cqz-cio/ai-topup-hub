@@ -1,6 +1,7 @@
 package gormstore
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"time"
@@ -125,6 +126,23 @@ func (r *Store) GetLatestPendingByOrder(orderID uint, now time.Time) (*paymentdo
 		return nil, nil
 	}
 	return &payment, nil
+}
+
+// ListXRPayPending reads a bounded page without holding a transaction during
+// gateway requests. The callback transaction checks ownership again.
+func (r *Store) ListXRPayPending(ctx context.Context, afterID uint, now time.Time, limit int) ([]paymentdomain.Payment, error) {
+	var rows []paymentdomain.Payment
+	err := r.db.WithContext(ctx).Model(&paymentdomain.Payment{}).
+		Select("payments.*").
+		Joins("JOIN xrpay_amount_holds h ON h.payment_id = payments.id AND h.order_id = payments.order_id").
+		Joins("JOIN payment_channels c ON c.id = payments.channel_id AND c.deleted_at IS NULL AND c.is_active = ?", true).
+		Where("payments.id > ? AND payments.deleted_at IS NULL AND payments.superseded_at IS NULL", afterID).
+		Where("payments.provider_type = ? AND payments.channel_type = ? AND payments.currency = ? AND payments.status = ?",
+			constants.PaymentProviderEpay, constants.PaymentChannelTypeAlipay, "CNY", constants.PaymentStatusPending).
+		Where("payments.xr_pay_receipt_hash IS NULL AND COALESCE(payments.exception_code,'') = ''").
+		Where("payments.created_at <= ? AND payments.expired_at > ? AND h.until > ?", now.Add(-30*time.Second), now, now).
+		Order("payments.id ASC").Limit(limit).Find(&rows).Error
+	return rows, err
 }
 
 // GetLatestPendingByOrderChannel 获取订单+渠道最新待支付记录

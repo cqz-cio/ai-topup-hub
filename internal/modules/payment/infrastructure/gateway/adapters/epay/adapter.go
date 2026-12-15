@@ -187,6 +187,9 @@ func (a *epayAdapter) VerifyCallback(raw jsonmap.JSON, form map[string][]string,
 		return nil, mapEpayError(err)
 	}
 
+	if (cfg.XRPayTradeDedup || cfg.XRPayChannelID != "") && !cfg.IsXRPay() {
+		return nil, paymentcontract.ErrGatewayConfigInvalid
+	}
 	if err := epay.VerifyCallback(cfg, form); err != nil {
 		return nil, mapEpayError(err)
 	}
@@ -213,7 +216,11 @@ func (a *epayAdapter) VerifyCallback(raw jsonmap.JSON, form map[string][]string,
 		if err != nil {
 			return nil, mapEpayError(err)
 		}
-		return &paymentcontract.GatewayCallbackResult{OrderNo: orderNo, ProviderRef: providerRef,
+		var receiptHash string
+		if receipt := strings.TrimSpace(gatewaycommon.FormValue(form, "api_trade_no")); receipt != "" {
+			receiptHash = fmt.Sprintf("%x", sha256.Sum256([]byte(receipt)))
+		}
+		return &paymentcontract.GatewayCallbackResult{OrderNo: orderNo, ProviderRef: providerRef, ReceiptHash: receiptHash,
 			Status: constants.PaymentStatusSuccess, Amount: money.FromDecimal(d), Currency: "CNY",
 			Payload: jsonmap.JSON{"type": constants.PaymentChannelTypeAlipay}}, nil
 	}

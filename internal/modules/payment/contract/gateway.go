@@ -56,6 +56,8 @@ type GatewayQueryResult struct {
 
 // GatewayCallbackResult 是同步回调或异步 Webhook 的标准结果。
 type GatewayCallbackResult struct {
+	// Optional signed receipt supplied by the gateway, compared with the order lookup.
+	ReceiptHash string
 	OrderNo     string
 	ProviderRef string
 	Status      string
