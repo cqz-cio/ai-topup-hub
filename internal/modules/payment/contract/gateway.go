@@ -43,6 +43,8 @@ type GatewayCreateResult struct {
 
 // GatewayQueryResult 是主动查询网关支付状态的结果。
 type GatewayQueryResult struct {
+	// ReceiptHash identifies a verified upstream receipt without storing its raw ID.
+	ReceiptHash string
 	OrderNo     string
 	ProviderRef string
 	Status      string
@@ -90,6 +92,13 @@ type GatewayCapturer interface {
 type GatewayOrderQuerier interface {
 	GatewayProvider
 	QueryPaymentByOrderNo(ctx context.Context, cfg jsonmap.JSON, orderNo string) (*GatewayQueryResult, error)
+}
+
+// Some Epay V1 merchants support an authenticated lookup in addition to
+// notifications. Never forward credentials to an arbitrary Epay endpoint.
+type GatewayOrderVerifier interface {
+	GatewayOrderQuerier
+	RequiresOrderVerification(cfg jsonmap.JSON, channelType string) bool
 }
 
 type GatewayWebhooker interface {

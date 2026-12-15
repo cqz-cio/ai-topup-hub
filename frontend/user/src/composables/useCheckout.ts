@@ -876,7 +876,7 @@ export function useCheckout() {
         throw new Error(t('checkout.errors.submitFailed'))
       }
 
-      if (readPaymentBlock(responseData)) {
+      if (responseData.payment_busy || readPaymentBlock(responseData)) {
         blockedOrderNo.value = responseData.order_no
         throw Object.assign(new Error(responseData.payment_error), { data: responseData })
       }

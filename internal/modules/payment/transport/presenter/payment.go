@@ -26,6 +26,7 @@ type CreatePaymentResp struct {
 	ProviderType    string       `json:"provider_type,omitempty"`
 	ChannelType     string       `json:"channel_type,omitempty"`
 	InteractionMode string       `json:"interaction_mode,omitempty"`
+	VerifyOnRefresh bool         `json:"verify_on_refresh,omitempty"`
 	PayURL          string       `json:"pay_url,omitempty"`
 	QRCode          string       `json:"qr_code,omitempty"`
 	WalletAddress   string       `json:"wallet_address,omitempty"`
@@ -58,6 +59,7 @@ func NewCreatePaymentResp(result *CreatePaymentResultView) CreatePaymentResp {
 		resp.ProviderType = result.Payment.ProviderType
 		resp.ChannelType = result.Payment.ChannelType
 		resp.InteractionMode = result.Payment.InteractionMode
+		resp.VerifyOnRefresh = result.Payment.ProviderPayload["xrpay_alipay"] == true
 		resp.PayURL = result.Payment.PayURL
 		resp.QRCode = result.Payment.QRCode
 		resp.PayableAmount = result.Payment.Amount
@@ -90,6 +92,7 @@ type LatestPaymentResp struct {
 	ProviderType    string       `json:"provider_type"`
 	ChannelType     string       `json:"channel_type"`
 	InteractionMode string       `json:"interaction_mode"`
+	VerifyOnRefresh bool         `json:"verify_on_refresh,omitempty"`
 	PayURL          string       `json:"pay_url"`
 	QRCode          string       `json:"qr_code"`
 	WalletAddress   string       `json:"wallet_address,omitempty"`
@@ -115,6 +118,7 @@ func NewLatestPaymentResp(payment *paymentdomain.Payment, orderNo string) Latest
 		ProviderType:    payment.ProviderType,
 		ChannelType:     payment.ChannelType,
 		InteractionMode: payment.InteractionMode,
+		VerifyOnRefresh: payment.ProviderPayload["xrpay_alipay"] == true,
 		PayURL:          payment.PayURL,
 		QRCode:          payment.QRCode,
 		WalletAddress:   info.Address,

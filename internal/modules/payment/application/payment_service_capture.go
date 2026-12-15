@@ -45,6 +45,12 @@ func (s *PaymentService) CapturePayment(input CapturePaymentInput) (*paymentdoma
 	}
 
 	providerType := strings.ToLower(strings.TrimSpace(channel.ProviderType))
+	if providerType == constants.PaymentProviderEpay && s.paymentProviderRegistry != nil {
+		p, _ := s.paymentProviderRegistry.Lookup(channel.ProviderType, channel.ChannelType)
+		if v, ok := p.(paymentcontract.GatewayOrderVerifier); ok && v.RequiresOrderVerification(channel.ConfigJSON, channel.ChannelType) {
+			return s.verifyXRPayPayment(input.Context, v, channel, payment, nil)
+		}
+	}
 	if providerType != constants.PaymentProviderOfficial {
 		return nil, ErrPaymentProviderNotSupported
 	}

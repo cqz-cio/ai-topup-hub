@@ -58,6 +58,9 @@ func (s *PaymentService) HandleSyncCallback(
 	if err != nil {
 		return nil, err
 	}
+	if v, ok := p.(paymentcontract.GatewayOrderVerifier); ok && v.RequiresOrderVerification(channel.ConfigJSON, channel.ChannelType) {
+		return s.verifyXRPayPayment(context.Background(), v, channel, payment, result)
+	}
 
 	if channel.ProviderType == constants.PaymentProviderXorpay {
 		if payment.ProviderType != constants.PaymentProviderXorpay || payment.GatewayOrderNo != result.OrderNo ||

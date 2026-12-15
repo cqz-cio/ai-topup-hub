@@ -71,6 +71,7 @@ func AutoMigrate() error {
 		&cartdomain.Item{},
 		&paymentdomain.PaymentChannel{},
 		&paymentdomain.Payment{},
+		&paymentdomain.XRPayAmountHold{},
 		&paymentdomain.ChainInvoice{},
 		&paymentdomain.ChainTransfer{},
 		&paymentdomain.ChainCursor{},

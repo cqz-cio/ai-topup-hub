@@ -2,6 +2,7 @@ package epayadapter
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"strings"
@@ -19,8 +20,7 @@ import (
 )
 
 // epayAdapter 是 epay 网关的 paymentcontract.GatewayProvider + paymentcontract.GatewayCallbackVerifier 实现。
-// epay 没有主动查询 API，callback 是同步 form POST（不是 JSON webhook），
-// 所以**不**实现 paymentcontract.GatewayCapturer 和 paymentcontract.GatewayWebhooker。
+// 仅幸运木支付宝额外使用商户订单号查单，通用易支付仍按原逻辑处理。
 type epayAdapter struct{}
 
 // NewEpayAdapter 实例化 epay adapter。
@@ -30,6 +30,7 @@ func NewEpayAdapter() paymentcontract.GatewayProvider { return &epayAdapter{} }
 var (
 	_ paymentcontract.GatewayProvider         = (*epayAdapter)(nil)
 	_ paymentcontract.GatewayCallbackVerifier = (*epayAdapter)(nil)
+	_ paymentcontract.GatewayOrderVerifier    = (*epayAdapter)(nil)
 )
 
 // Type 返回 provider 标识。
@@ -99,6 +100,16 @@ func (a *epayAdapter) CreatePayment(ctx context.Context, raw jsonmap.JSON, input
 	originalCurrency := input.Currency
 	payAmount := originalAmount
 	payCurrency := originalCurrency
+	xrpay := cfg.IsXRPay() && input.ChannelType == constants.PaymentChannelTypeAlipay
+	if xrpay {
+		if originalCurrency != "CNY" || cfg.NeedsCurrencyConversion() {
+			return nil, paymentcontract.ErrGatewayConfigInvalid
+		}
+		if _, err := epay.ParseXRPayAmount(originalAmount); err != nil {
+			return nil, paymentcontract.ErrGatewayConfigInvalid
+		}
+		payAmount = input.Amount.Decimal.StringFixed(2)
+	}
 	converted := false
 	if cfg.NeedsCurrencyConversion() {
 		convAmount, convCurrency, convErr := cfg.ConvertAmount(payAmount, payCurrency, 2)
@@ -142,6 +153,11 @@ func (a *epayAdapter) CreatePayment(ctx context.Context, raw jsonmap.JSON, input
 	if result.Raw != nil {
 		payload = jsonmap.JSON(result.Raw)
 	}
+	if xrpay {
+		// Never let fields from the vendor response override the order's
+		// currency/amount snapshot. The payment URL and trade ID are stored separately.
+		payload = jsonmap.JSON{"xrpay_alipay": true}
+	}
 	if converted {
 		payload["exchange_rate"] = strings.TrimSpace(cfg.ExchangeRate)
 		payload["original_amount"] = originalAmount
@@ -183,6 +199,25 @@ func (a *epayAdapter) VerifyCallback(raw jsonmap.JSON, form map[string][]string,
 	tradeStatus := gatewaycommon.FormValue(form, "trade_status")
 	amountStr := gatewaycommon.FormValue(form, "money")
 
+	if cfg.IsXRPay() && gatewaycommon.FormValue(form, "type") == constants.PaymentChannelTypeAlipay {
+		if epay.ValidateConfig(cfg) != nil || orderNo == "" || providerRef == "" ||
+			tradeStatus != "TRADE_SUCCESS" || !strings.EqualFold(gatewaycommon.FormValue(form, "sign_type"), "MD5") {
+			return nil, paymentcontract.ErrGatewayResponseInvalid
+		}
+		for _, values := range form {
+			if len(values) != 1 {
+				return nil, paymentcontract.ErrGatewayResponseInvalid
+			}
+		}
+		d, err := epay.ParseXRPayAmount(amountStr)
+		if err != nil {
+			return nil, mapEpayError(err)
+		}
+		return &paymentcontract.GatewayCallbackResult{OrderNo: orderNo, ProviderRef: providerRef,
+			Status: constants.PaymentStatusSuccess, Amount: money.FromDecimal(d), Currency: "CNY",
+			Payload: jsonmap.JSON{"type": constants.PaymentChannelTypeAlipay}}, nil
+	}
+
 	status := constants.PaymentStatusPending
 	if tradeStatus == "TRADE_SUCCESS" || tradeStatus == "TRADE_FINISHED" {
 		status = constants.PaymentStatusSuccess
@@ -205,6 +240,39 @@ func (a *epayAdapter) VerifyCallback(raw jsonmap.JSON, form map[string][]string,
 		PaidAt:      nil, // epay callback 不带付款时间字段
 		Payload:     gatewaycommon.FormToJSON(form),
 	}, nil
+}
+
+func (a *epayAdapter) RequiresOrderVerification(raw jsonmap.JSON, channelType string) bool {
+	cfg, err := epay.ParseConfig(raw)
+	return err == nil && channelType == constants.PaymentChannelTypeAlipay && cfg.IsXRPay()
+}
+
+func (a *epayAdapter) QueryPaymentByOrderNo(ctx context.Context, raw jsonmap.JSON, orderNo string) (*paymentcontract.GatewayQueryResult, error) {
+	cfg, err := a.parseConfig(raw)
+	if err != nil {
+		return nil, err
+	}
+	if !cfg.IsXRPay() || cfg.NeedsCurrencyConversion() {
+		return nil, paymentcontract.ErrGatewayUnsupportedChannel
+	}
+	order, err := epay.QueryXRPayOrder(ctx, cfg, orderNo)
+	if err != nil {
+		return nil, mapEpayError(err)
+	}
+	amount, err := epay.ParseXRPayAmount(order.Money.String())
+	if err != nil {
+		return nil, mapEpayError(err)
+	}
+	result := &paymentcontract.GatewayQueryResult{
+		OrderNo: order.OrderNo, ProviderRef: order.TradeNo, Currency: "CNY",
+		Status: constants.PaymentStatusPending, Amount: money.FromDecimal(amount),
+	}
+	if order.Status == "1" {
+		result.Status = constants.PaymentStatusSuccess
+		result.ReceiptHash = fmt.Sprintf("%x", sha256.Sum256([]byte(order.Receipt)))
+		result.Payload = jsonmap.JSON{"xrpay_verified": true}
+	}
+	return result, nil
 }
 
 // mapEpayError 把 epay 包的 sentinel error 映射为 provider 统一错误。

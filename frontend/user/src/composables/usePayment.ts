@@ -191,6 +191,34 @@ export function usePayment() {
 
   const paymentChannelType = computed(() => String(paymentResult.value?.channel_type || resultChannel.value?.channel_type || '').toLowerCase())
 
+  // Only XRPay Alipay supplies this capability on the shop's Epay channels.
+  // Keep QR content, payment links and automatic redirects behind the same check.
+  const isXRPayAlipay = computed(() => paymentProviderType.value === 'epay' &&
+    paymentChannelType.value === 'alipay' && paymentResult.value?.verify_on_refresh === true)
+  const alipayCheckAmount = computed(() => {
+    if (!isXRPayAlipay.value) return ''
+    const payment = paymentResult.value
+    const raw = [payment.payable_amount, payment.amount, payment.online_pay_amount]
+      .find(value => value != null && value !== '')
+    if (!/^\d+(?:\.\d{1,2})?$/.test(String(raw))) return ''
+    const cents = amountToCents(raw)
+    const currency = String(payment.currency || order.value?.currency || '').toUpperCase()
+    // Never substitute the order total after a wallet deduction or customer surcharge.
+    return currency === 'CNY' && cents !== null && cents > 0 ? centsToAmount(cents) : ''
+  })
+  const alipayCheckVersion = ref(0)
+  const alipayConfirmed = ref(false)
+  const alipayLocked = computed(() => isXRPayAlipay.value && !alipayConfirmed.value)
+  watch([
+    paymentResult, currentPaymentID, orderNoResolved, isXRPayAlipay, alipayCheckAmount,
+    () => paymentResult.value?.channel_id,
+    () => paymentResult.value?.qr_code,
+    () => paymentResult.value?.pay_url,
+  ], () => {
+    alipayConfirmed.value = false
+    alipayCheckVersion.value++
+  }, { flush: 'sync' })
+
   const interactionMode = computed(() => String(paymentResult.value?.interaction_mode || '').trim().toLowerCase())
   const paymentPresentationMode = computed(() => resolvePaymentPresentationMode(interactionMode.value))
 
@@ -213,6 +241,7 @@ export function usePayment() {
   const paymentGuideTip = computed(() => directUSDTPayment.value?.tip ?? (paymentPresentationMode.value === 'redirect' ? t('payment.redirectTip') : t('payment.qrTip')))
 
   const showPayLink = computed(() => {
+    if (alipayLocked.value) return false
     return paymentPresentationMode.value === 'redirect' || Boolean(payLink.value)
   })
   const isTelegramMiniApp = computed(() => telegramMiniAppStore.isMiniApp && telegramMiniAppStore.isReady)
@@ -221,8 +250,8 @@ export function usePayment() {
     isTelegramMiniApp.value ? t('payment.redirectOpenedTelegram') : t('payment.redirectOpened')
   ))
 
-  const payLink = computed(() => String(paymentResult.value?.pay_url || '').trim())
-  const qrCodeContent = computed(() => String(paymentResult.value?.qr_code || '').trim())
+  const payLink = computed(() => alipayLocked.value ? '' : String(paymentResult.value?.pay_url || '').trim())
+  const qrCodeContent = computed(() => alipayLocked.value ? '' : String(paymentResult.value?.qr_code || '').trim())
   const cryptoWalletAddress = computed(() => String(paymentResult.value?.wallet_address || '').trim())
   const cryptoChainAmount = computed(() => String(paymentResult.value?.chain_amount || '').trim())
   const cryptoChain = computed(() => String(paymentResult.value?.chain || '').trim())
@@ -418,6 +447,7 @@ export function usePayment() {
     return formatMoney(String(paymentResult.value?.fee_amount || '0'), order.value?.currency)
   })
   const payableAmountDisplay = computed(() => {
+    if (isXRPayAlipay.value) return alipayCheckAmount.value ? formatMoney(alipayCheckAmount.value, 'CNY') : '—'
     if (paymentResult.value?.payable_amount !== undefined && paymentResult.value?.payable_amount !== null && paymentResult.value?.payable_amount !== '') {
       return formatMoney(String(paymentResult.value.payable_amount), payableAmountCurrency.value)
     }
@@ -670,11 +700,20 @@ export function usePayment() {
   const shouldCaptureCurrentPayment = () => {
     if (!currentPaymentID()) return false
     if (!order.value || order.value.status !== 'pending_payment') return false
+    if (isXRPayAlipay.value) return true
     return paymentProviderType.value === 'official' && ['wechat', 'alipay'].includes(paymentChannelType.value)
   }
 
+  let lastEpayCheck = { id: 0, at: 0 }
   const captureCurrentPayment = async (options?: { silent?: boolean }) => {
     if (capturing.value || !shouldCaptureCurrentPayment()) return
+    if (paymentProviderType.value === 'epay') {
+      const id = Number(currentPaymentID())
+      const now = Date.now()
+      if (options?.silent && (document.visibilityState === 'hidden' ||
+        (lastEpayCheck.id === id && now - lastEpayCheck.at < 15000))) return
+      lastEpayCheck = { id, at: now }
+    }
     capturing.value = true
     if (!options?.silent) {
       error.value = ''
@@ -795,8 +834,17 @@ export function usePayment() {
   }
 
   const handleOpenPayLink = async () => {
+    if (alipayLocked.value) return
     error.value = ''
     if (await revalidatePayment()) openPayLinkInCompatibleWindow(true)
+  }
+
+  const confirmAlipayAmount = (version: number) => {
+    if (version !== alipayCheckVersion.value || !alipayLocked.value || !alipayCheckAmount.value) return
+    now.value = appStore.getServerTime()
+    if (!showResultView.value) return
+    alipayConfirmed.value = true
+    if (shouldAutoOpenPaymentLink(paymentResult.value)) void handleOpenPayLink()
   }
 
   const presentPaymentBlock = (err: unknown) => {
@@ -864,7 +912,7 @@ export function usePayment() {
         void captureCurrentPayment({ silent: true })
         startCountdown()
         // 对 redirect / WAP / page 跳转类模式自动进入收银台。
-        if (shouldAutoOpenPaymentLink(data)) {
+        if (!isXRPayAlipay.value && shouldAutoOpenPaymentLink(data)) {
           openPayLinkInCompatibleWindow(true)
         }
       }
@@ -1086,7 +1134,7 @@ export function usePayment() {
         await loadWallet()
       }
       window.scrollTo({ top: 0, behavior: 'smooth' })
-      if (shouldAutoOpenPaymentLink(paymentResult.value)) {
+      if (!isXRPayAlipay.value && shouldAutoOpenPaymentLink(paymentResult.value)) {
         openPayLinkInCompatibleWindow(true)
       }
     } catch (err: any) {
@@ -1428,6 +1476,11 @@ export function usePayment() {
     resultChannelName,
     interactionLabel,
     paymentResultTitle,
+    isXRPayAlipay,
+    alipayCheckAmount,
+    alipayLocked,
+    alipayCheckVersion,
+    confirmAlipayAmount,
     paymentGuideTitle,
     paymentGuideTip,
     showPayLink,

@@ -365,6 +365,7 @@ var paymentCreateErrorRules = concatMappedErrors(
 		{target: ErrOrderStatusInvalid, code: response.CodeBadRequest, key: "error.order_status_invalid"},
 		{target: ErrPaymentChannelNotFound, code: response.CodeNotFound, key: "error.payment_channel_not_found"},
 		{target: ErrPaymentChannelInactive, code: response.CodeBadRequest, key: "error.payment_channel_inactive"},
+		{target: paymentdomain.ErrXRPayAmountBusy, code: response.CodeBadRequest, key: "error.payment_channel_busy"},
 	},
 	paymentProviderGatewayErrorRules,
 	[]mappedError{

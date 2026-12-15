@@ -320,11 +320,17 @@ type orderPreviewAdapter struct {
 }
 
 type orderCreateAdapter struct {
-	orders *orderapp.OrderService
+	orders   *orderapp.OrderService
+	payments *paymentapp.PaymentService
 }
 
 func (a orderCreateAdapter) CreateOrder(input ordertransport.CreateOrderInput) (*orderdomain.Order, error) {
+	guard, err := a.payments.PrepareCheckoutGuard(input.ChannelID, input.UseBalance)
+	if err != nil {
+		return nil, err
+	}
 	order, err := a.orders.CreateOrder(orderapp.CreateOrderInput{
+		CheckoutGuard:       guard,
 		UserID:              input.UserID,
 		Tenant:              input.Tenant,
 		Items:               mapServiceOrderItems(input.Items),
@@ -338,7 +344,12 @@ func (a orderCreateAdapter) CreateOrder(input ordertransport.CreateOrderInput) (
 }
 
 func (a orderCreateAdapter) CreateGuestOrder(input ordertransport.CreateGuestOrderInput) (*orderdomain.Order, error) {
+	guard, err := a.payments.PrepareCheckoutGuard(input.ChannelID, false)
+	if err != nil {
+		return nil, err
+	}
 	order, err := a.orders.CreateGuestOrder(orderapp.CreateGuestOrderInput{
+		CheckoutGuard:       guard,
 		Email:               input.Email,
 		OrderPassword:       input.OrderPassword,
 		Locale:              input.Locale,

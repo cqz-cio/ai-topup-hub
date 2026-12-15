@@ -74,6 +74,11 @@ func (s *PaymentService) CreatePayment(input CreatePaymentInput) (*CreatePayment
 	orderPaidByWallet := false
 	now := time.Now()
 	feeConfig := settingsapp.DefaultPaymentFeeConfig()
+	// Default only for imported orders without an expiration timestamp.
+	expireMinutes := s.expireMinutes
+	if expireMinutes <= 0 {
+		expireMinutes = 15
+	}
 	if s.settingService != nil {
 		feeConfig = s.settingService.GetPaymentFeeConfig()
 	}
@@ -146,6 +151,15 @@ func (s *PaymentService) CreatePayment(input CreatePaymentInput) (*CreatePayment
 				return ErrPaymentCreateFailed
 			}
 			if existing != nil && hasProviderResult(existing) {
+				if s.usesXRPayAlipay(channel) {
+					owns, err := tx.OwnsXRPayAmount(xrpayAmountKey(existing.Amount.Decimal), existing.ID, time.Now())
+					if err != nil {
+						return ErrPaymentCreateFailed
+					}
+					if !owns {
+						return paymentdomain.ErrXRPayAmountBusy
+					}
+				}
 				legacyFeePayment := existing.FeeAmount.Decimal.IsPositive() &&
 					(existing.FeePolicy == "" || existing.FeePolicy == constants.PaymentFeePolicyLegacyCustomerSurcharge)
 				if !legacyFeePayment || feeConfig.ReuseLegacyOrderFeePayment {
@@ -242,9 +256,22 @@ func (s *PaymentService) CreatePayment(input CreatePaymentInput) (*CreatePayment
 		if shouldUseCNYPaymentCurrency(channel) {
 			payment.Currency = "CNY"
 		}
+		guarded := s.usesXRPayAlipay(channel)
+		if guarded {
+			payment.ExpiredAt = lockedOrder.ExpiresAt
+			if payment.ExpiredAt == nil {
+				fallback := now.Add(time.Duration(expireMinutes) * time.Minute)
+				payment.ExpiredAt = &fallback
+			}
+		}
 
 		if err := paymentRepo.Create(payment); err != nil {
 			return ErrPaymentCreateFailed
+		}
+		if guarded {
+			if err := s.claimXRPayPayment(tx, payment); err != nil {
+				return err
+			}
 		}
 		if err := tx.Orders().UpdateFields(lockedOrder.ID, map[string]interface{}{
 			"online_paid_amount": money.FromDecimal(onlineAmount),

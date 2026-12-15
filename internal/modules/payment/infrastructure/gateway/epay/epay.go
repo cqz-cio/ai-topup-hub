@@ -58,18 +58,19 @@ var (
 // Config 易支付配置
 type Config struct {
 	common.ExchangeRateConfig
-	GatewayURL  string `json:"gateway_url"`         // 网关地址
-	EpayVersion string `json:"epay_version"`        // 版本（v1/v2）
-	MerchantID  string `json:"merchant_id"`         // 商户号
-	MerchantKey string `json:"merchant_key"`        // 商户密钥（v1）
-	PrivateKey  string `json:"private_key"`         // 商户私钥（v2）
-	PublicKey   string `json:"platform_public_key"` // 平台公钥（v2）
-	SignType    string `json:"sign_type"`           // 签名类型
-	APIPath     string `json:"api_path"`            // 接口路径
-	NotifyURL   string `json:"notify_url"`          // 异步通知地址
-	ReturnURL   string `json:"return_url"`          // 同步跳转地址
-	Method      string `json:"method"`              // 支付方式（v2 method）
-	Device      string `json:"device"`              // 设备类型（v1 device）
+	GatewayURL     string      `json:"gateway_url"`         // 网关地址
+	EpayVersion    string      `json:"epay_version"`        // 版本（v1/v2）
+	MerchantID     string      `json:"merchant_id"`         // 商户号
+	MerchantKey    string      `json:"merchant_key"`        // 商户密钥（v1）
+	PrivateKey     string      `json:"private_key"`         // 商户私钥（v2）
+	PublicKey      string      `json:"platform_public_key"` // 平台公钥（v2）
+	SignType       string      `json:"sign_type"`           // 签名类型
+	APIPath        string      `json:"api_path"`            // 接口路径
+	NotifyURL      string      `json:"notify_url"`          // 异步通知地址
+	ReturnURL      string      `json:"return_url"`          // 同步跳转地址
+	Method         string      `json:"method"`              // 支付方式（v2 method）
+	Device         string      `json:"device"`              // 设备类型（v1 device）
+	XRPayChannelID json.Number `json:"xrpay_channel_id,omitempty"`
 }
 
 // CreateInput 易支付下单输入
@@ -113,6 +114,9 @@ func ValidateConfig(cfg *Config) error {
 	}
 	if strings.TrimSpace(cfg.ReturnURL) == "" {
 		return fmt.Errorf("%w: return_url is required", ErrConfigInvalid)
+	}
+	if err := cfg.validateXRPay(); err != nil {
+		return err
 	}
 	switch cfg.EpayVersion {
 	case VersionV2:
@@ -229,6 +233,9 @@ func createV1(ctx context.Context, cfg *Config, input CreateInput, payType strin
 		"clientip":     input.ClientIP,
 		"device":       cfg.Device,
 	}
+	if cfg.XRPayChannelID != "" {
+		params["channel_id"] = cfg.XRPayChannelID.String()
+	}
 	signContent := buildSignContent(params)
 	sign := signMD5(signContent + cfg.MerchantKey)
 	params["sign"] = sign
@@ -269,6 +276,24 @@ func createV1(ctx context.Context, cfg *Config, input CreateInput, payType strin
 	if result.PayURL == "" && resp.URLScheme != "" {
 		result.PayURL = strings.TrimSpace(resp.URLScheme)
 	}
+	if cfg.IsXRPay() && payType == "alipay" {
+		if result.TradeNo == "" || (result.QRCode == "" && result.PayURL == "") {
+			return nil, ErrResponseInvalid
+		}
+		var quote struct {
+			Money json.Number `json:"money"`
+		}
+		if json.Unmarshal(respBytes, &quote) != nil {
+			return nil, ErrResponseInvalid
+		}
+		if quote.Money != "" {
+			quoted, err := ParseXRPayAmount(quote.Money.String())
+			expected, amountErr := ParseXRPayAmount(input.Amount)
+			if err != nil || amountErr != nil || !quoted.Equal(expected) {
+				return nil, ErrResponseInvalid
+			}
+		}
+	}
 	return result, nil
 }
 
@@ -284,6 +309,9 @@ func buildRedirectV1(cfg *Config, input CreateInput, payType string) (*CreateRes
 		"return_url":   input.ReturnURL,
 		"name":         input.Subject,
 		"money":        input.Amount,
+	}
+	if cfg.XRPayChannelID != "" {
+		params["channel_id"] = cfg.XRPayChannelID.String()
 	}
 	signContent := buildSignContent(params)
 	params["sign"] = signMD5(signContent + cfg.MerchantKey)
@@ -504,6 +532,9 @@ func postForm(ctx context.Context, endpoint string, params map[string]string) ([
 	req.Header.Set("Accept-Language", epayHeaderAcceptLanguage)
 	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
 	client := &http.Client{Timeout: 10 * time.Second}
+	if (&Config{GatewayURL: endpoint}).IsXRPay() {
+		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err

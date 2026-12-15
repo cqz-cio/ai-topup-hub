@@ -24,6 +24,7 @@ type Payment struct {
 	Status                string       `gorm:"index;not null" json:"status"`                                     // 支付状态
 	ExceptionCode         string       `gorm:"type:varchar(64);index" json:"exception_code,omitempty"`           // 迟到/重复成功等需人工关注的异常
 	ProviderRef           string       `gorm:"index" json:"provider_ref"`                                        // 第三方流水号
+	XRPayReceiptHash      *string      `gorm:"size:64;uniqueIndex" json:"-"`                                     // 仅已查证的支付宝流水，防止同笔收款重复交付
 	GatewayOrderNo        string       `gorm:"index;size:64" json:"gateway_order_no"`                            // 网关侧订单号
 	ProviderPayload       jsonmap.JSON `gorm:"type:json" json:"provider_payload"`                                // 第三方回调数据
 	PayURL                string       `gorm:"type:text" json:"pay_url"`                                         // 跳转链接

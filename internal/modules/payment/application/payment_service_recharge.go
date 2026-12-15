@@ -134,6 +134,11 @@ func (s *PaymentService) CreateWalletRechargePayment(input CreateWalletRechargeP
 		if err := paymentRepo.Create(payment); err != nil {
 			return ErrPaymentCreateFailed
 		}
+		if s.usesXRPayAlipay(channel) {
+			if err := s.claimXRPayPayment(tx, payment); err != nil {
+				return err
+			}
+		}
 
 		rechargeRepo := tx.Wallets().Wallets()
 		remark := strings.TrimSpace(input.Remark)

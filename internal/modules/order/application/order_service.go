@@ -14,6 +14,7 @@ import (
 	ordercontract "github.com/dujiao-next/internal/modules/order/contract"
 	orderdomain "github.com/dujiao-next/internal/modules/order/domain"
 	orderriskcontract "github.com/dujiao-next/internal/modules/orderrisk/contract"
+	paymentdomain "github.com/dujiao-next/internal/modules/payment/domain"
 	promotioncontract "github.com/dujiao-next/internal/modules/promotion/contract"
 	resellercontract "github.com/dujiao-next/internal/modules/reseller/contract"
 	settingsapp "github.com/dujiao-next/internal/modules/settings/application"
@@ -139,6 +140,7 @@ func NewOrderService(opts OrderServiceOptions) *OrderService {
 
 // CreateOrderInput 创建订单输入
 type CreateOrderInput struct {
+	CheckoutGuard       ordercontract.CheckoutGuard
 	UserID              uint
 	Tenant              resellercontract.TenantContext
 	Items               []CreateOrderItem
@@ -153,6 +155,7 @@ type CreateOrderInput struct {
 
 // CreateGuestOrderInput 游客创建订单输入
 type CreateGuestOrderInput struct {
+	CheckoutGuard       ordercontract.CheckoutGuard
 	Email               string
 	OrderPassword       string
 	Locale              string
@@ -230,6 +233,7 @@ func (s *OrderService) CreateOrder(input CreateOrderInput) (*orderdomain.Order, 
 		return nil, ErrInvalidOrderItem
 	}
 	return s.createOrder(orderCreateParams{
+		CheckoutGuard:       input.CheckoutGuard,
 		UserID:              input.UserID,
 		Tenant:              input.Tenant,
 		Items:               input.Items,
@@ -255,6 +259,7 @@ func (s *OrderService) CreateGuestOrder(input CreateGuestOrderInput) (*orderdoma
 	}
 	locale := strings.TrimSpace(input.Locale)
 	return s.createOrder(orderCreateParams{
+		CheckoutGuard:       input.CheckoutGuard,
 		UserID:              0,
 		GuestEmail:          email,
 		GuestPassword:       password,
@@ -271,6 +276,7 @@ func (s *OrderService) CreateGuestOrder(input CreateGuestOrderInput) (*orderdoma
 }
 
 type orderCreateParams struct {
+	CheckoutGuard            ordercontract.CheckoutGuard
 	UserID                   uint
 	GuestEmail               string
 	GuestPassword            string
@@ -553,6 +559,11 @@ func (s *OrderService) createOrder(input orderCreateParams) (*orderdomain.Order,
 		if err := orderStore.Create(order, nil); err != nil {
 			return err
 		}
+		if input.CheckoutGuard != nil {
+			if err := input.CheckoutGuard(tx, order); err != nil {
+				return err
+			}
+		}
 
 		for idx := range result.Plans {
 			plan := result.Plans[idx]
@@ -688,6 +699,9 @@ func (s *OrderService) createOrder(input orderCreateParams) (*orderdomain.Order,
 		return nil
 	})
 	if err != nil {
+		if errors.Is(err, paymentdomain.ErrXRPayAmountBusy) {
+			return nil, err
+		}
 		for _, couponErr := range []error{
 			couponcontract.ErrNotFound,
 			couponcontract.ErrUsageLimit,

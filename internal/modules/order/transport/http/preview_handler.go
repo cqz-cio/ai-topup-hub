@@ -13,6 +13,7 @@ import (
 	productdomain "github.com/dujiao-next/internal/modules/catalog/product/domain"
 	"github.com/dujiao-next/internal/modules/catalog/product/manualform"
 	couponcontract "github.com/dujiao-next/internal/modules/coupon/contract"
+	paymentdomain "github.com/dujiao-next/internal/modules/payment/domain"
 	promotioncontract "github.com/dujiao-next/internal/modules/promotion/contract"
 	resellermodule "github.com/dujiao-next/internal/modules/reseller/contract"
 	"github.com/dujiao-next/internal/platform/http/ginutil"
@@ -116,6 +117,8 @@ type CreateOrderItem struct {
 
 // CreateOrderInput 用户订单预览输入。
 type CreateOrderInput struct {
+	ChannelID           uint
+	UseBalance          bool
 	UserID              uint
 	Tenant              resellermodule.TenantContext
 	Items               []CreateOrderItem
@@ -128,6 +131,7 @@ type CreateOrderInput struct {
 
 // CreateGuestOrderInput 游客订单预览输入。
 type CreateGuestOrderInput struct {
+	ChannelID           uint
 	Email               string
 	OrderPassword       string
 	Locale              string
@@ -325,6 +329,7 @@ func respondGuestOrderCreateError(c *gin.Context, err error) {
 }
 
 var orderRiskControlErrorRules = []mappedError{
+	{target: paymentdomain.ErrXRPayAmountBusy, code: response.CodeBadRequest, key: "error.payment_channel_busy"},
 	{target: ErrRiskIPBlacklisted, code: response.CodeForbidden, key: "error.risk_ip_blacklisted"},
 	{target: ErrRiskClientIPUnavailable, code: response.CodeForbidden, key: "error.risk_client_ip_unavailable"},
 	{target: ErrRiskTooManyPendingOrders, code: response.CodeTooManyRequests, key: "error.risk_too_many_pending_orders"},

@@ -35,6 +35,8 @@ type PaymentCallbackInput struct {
 	// 它允许升级前创建且没有法币快照标记的在途支付采纳网关签名币种；
 	// 普通调用方无法开启该兼容分支。
 	verifiedLegacyDujiaoPayCurrency string
+	// Only set by the authenticated XRPay order lookup, never by request data.
+	xrpayReceiptHash string
 }
 
 func (s *PaymentService) HandleCallback(input PaymentCallbackInput) (*paymentdomain.Payment, error) {
@@ -143,6 +145,14 @@ func (s *PaymentService) HandleCallback(input PaymentCallbackInput) (*paymentdom
 func validateCallbackPaymentFacts(payment *paymentdomain.Payment, businessOrderNo, status string, input PaymentCallbackInput) error {
 	if payment == nil {
 		return ErrPaymentNotFound
+	}
+	if status == constants.PaymentStatusSuccess && (payment.ProviderPayload["xrpay_alipay"] == true || payment.XRPayReceiptHash != nil || input.xrpayReceiptHash != "") {
+		if input.xrpayReceiptHash == "" || payment.ProviderType != constants.PaymentProviderEpay ||
+			payment.ChannelType != constants.PaymentChannelTypeAlipay || payment.ChannelID != input.ChannelID ||
+			payment.GatewayOrderNo != input.OrderNo || !xrpayTradeMatches(payment, input.ProviderRef) ||
+			(payment.XRPayReceiptHash != nil && *payment.XRPayReceiptHash != input.xrpayReceiptHash) {
+			return ErrPaymentInvalid
+		}
 	}
 	if input.ChannelID != 0 && input.ChannelID != payment.ChannelID {
 		return ErrPaymentInvalid
@@ -289,6 +299,21 @@ func (s *PaymentService) applyPaymentUpdate(payment *paymentdomain.Payment, orde
 			coveredOnlineAmount.LessThan(requiredOnlineAmount)
 
 		canFulfillOrder := status == constants.PaymentStatusSuccess && orderOpen && !underpaid
+		if input.xrpayReceiptHash != "" {
+			if orderOpen && lockedPayment.SupersededAt == nil && !coveredOnlineAmount.Equal(requiredOnlineAmount) {
+				return ErrPaymentAmountMismatch
+			}
+			lockedPayment.XRPayReceiptHash = &input.xrpayReceiptHash
+			ownsAmount, err := tx.OwnsXRPayAmount(xrpayAmountKey(lockedPayment.Amount.Decimal), lockedPayment.ID, now)
+			if err != nil {
+				return ErrPaymentUpdateFailed
+			}
+			if !ownsAmount || lockedPayment.Status != constants.PaymentStatusPending || lockedPayment.SupersededAt != nil ||
+				(lockedPayment.ExpiredAt != nil && !lockedPayment.ExpiredAt.After(now)) ||
+				(lockedOrder.ExpiresAt != nil && !lockedOrder.ExpiresAt.After(now)) {
+				canFulfillOrder = false
+			}
+		}
 		switch status {
 		case constants.PaymentStatusSuccess:
 			paidAt := now
@@ -325,7 +350,7 @@ func (s *PaymentService) applyPaymentUpdate(payment *paymentdomain.Payment, orde
 			return ErrPaymentUpdateFailed
 		}
 
-		if status == constants.PaymentStatusSuccess {
+		if status == constants.PaymentStatusSuccess && (input.xrpayReceiptHash == "" || canFulfillOrder) {
 			if _, err := paymentRepo.ExpirePendingByOrderIDs([]uint{lockedOrder.ID}, now); err != nil {
 				return ErrPaymentUpdateFailed
 			}

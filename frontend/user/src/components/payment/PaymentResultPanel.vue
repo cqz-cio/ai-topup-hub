@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive } from 'vue'
+import { computed, nextTick, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Box, Check, Clock3, Copy, ExternalLink, Headset, Info, RefreshCw, ArrowLeftRight } from 'lucide-vue-next'
 import type { usePayment } from '../../composables/usePayment'
@@ -9,11 +9,26 @@ import UsdtPaymentGuides from './UsdtPaymentGuides.vue'
 import UsdtTransferNotice from './UsdtTransferNotice.vue'
 import CryptoPaymentDetails from './CryptoPaymentDetails.vue'
 import PaymentAmountBreakdown from './PaymentAmountBreakdown.vue'
+import AlipayAmountNotice from './AlipayAmountNotice.vue'
+import { alipayAmountCopy } from './alipayAmountCopy'
 
 // Presentation only: polling, expiry, QR generation and copying stay in usePayment.
 const props = defineProps<{ checkout: ReturnType<typeof usePayment> }>()
 const p = reactive(props.checkout)
 const { t, locale } = useI18n()
+const alipayCopy = computed(() => alipayAmountCopy(locale.value))
+const dismissedCheck = ref<number | null>(null)
+const qrFrame = ref<HTMLElement>()
+
+async function confirmAlipay(version: number) {
+  if (version !== p.alipayCheckVersion) return
+  p.confirmAlipayAmount(version)
+  await nextTick()
+  if (p.isXRPayAlipay && p.showQRCode && window.matchMedia('(max-width: 640px)').matches) {
+    qrFrame.value?.scrollIntoView({ block: 'start', behavior: 'instant' })
+  }
+}
+
 const transfer = computed(() => resolveUsdtTransfer(p.usdtPayment))
 const address = computed(() => p.cryptoPaymentDetails.find(item => item.key === 'wallet_address')?.value || '')
 const network = computed(() => p.cryptoPaymentDetails.find(item => item.key === 'chain')?.value || '')
@@ -30,17 +45,32 @@ const copy = computed(() => messages[locale.value as keyof typeof messages] || m
 
 <template>
   <section v-if="p.order && p.paymentResult" class="payment-result" aria-labelledby="payment-method-heading">
+    <AlipayAmountNotice
+      v-if="p.alipayLocked && p.alipayCheckAmount && dismissedCheck !== p.alipayCheckVersion"
+      :key="p.alipayCheckVersion"
+      :amount="p.alipayCheckAmount"
+      :version="p.alipayCheckVersion"
+      @dismiss="dismissedCheck = p.alipayCheckVersion"
+      @confirm="confirmAlipay"
+    />
     <UsdtPaymentGuides :payment="p.usdtPayment" />
     <UsdtPaymentWindowNotice v-if="transfer" />
     <div class="payment-layout" :class="{ 'is-transfer': directTransfer }">
       <div class="payment-qr-column">
         <h2 id="payment-method-heading">{{ directTransfer ? `${copy.pay} ${transfer?.token} ${copy.payTail}` : p.paymentResultTitle }}</h2>
-        <p class="payment-method-hint">{{ directTransfer ? copy.networkHint : p.paymentGuideTip }}</p>
-        <template v-if="p.showQRCode">
-          <div class="payment-qr-frame"><img :src="p.qrImageUrl" :alt="copy.qr" width="256" height="256" /></div>
+        <div v-if="p.alipayLocked" class="payment-link-actions">
+          <button v-if="p.alipayCheckAmount" type="button" class="payment-button is-primary" @click="dismissedCheck = null">{{ alipayCopy.review }}</button>
+          <p v-else role="alert" class="payment-fee-notice">{{ alipayCopy.missing }}</p>
+        </div>
+        <p v-else-if="p.isXRPayAlipay && p.showQRCode" class="payment-method-hint">
+          {{ t('payment.payableAmountLabel') }} <strong class="text-foreground tabular-nums">{{ alipayCopy.amount(p.alipayCheckAmount) }}</strong>
+        </p>
+        <p v-else class="payment-method-hint">{{ directTransfer ? copy.networkHint : p.paymentGuideTip }}</p>
+        <template v-if="!p.alipayLocked && p.showQRCode">
+          <div ref="qrFrame" class="payment-qr-frame scroll-mt-36"><img :src="p.qrImageUrl" :alt="copy.qr" width="256" height="256" /></div>
           <p v-if="p.qrUsingPayLinkFallback" class="payment-caption">{{ t('payment.qrFallbackHint') }}</p>
         </template>
-        <div v-if="!p.showQRCode || p.showPayLink" class="payment-link-actions">
+        <div v-if="!p.alipayLocked && (!p.showQRCode || p.showPayLink)" class="payment-link-actions">
           <button class="payment-button is-primary" @click="p.handleOpenPayLink"><ExternalLink :size="18" aria-hidden="true" />{{ t('payment.openPayLink') }}</button>
           <button class="payment-button" @click="p.handleCopyPayLink"><Copy :size="18" aria-hidden="true" />{{ p.copied ? t('payment.copied') : t('payment.copyPayLink') }}</button>
           <p v-if="p.openedPayWindow" class="payment-caption" role="status">{{ p.payLinkOpenedTip }}</p>
@@ -54,6 +84,7 @@ const copy = computed(() => messages[locale.value as keyof typeof messages] || m
         <div class="payment-label">{{ directTransfer ? copy.amount : t('payment.payableAmountLabel') }}</div>
         <div v-if="directTransfer" class="payment-crypto-amount" data-payment-exact-amount><strong>{{ transfer?.amount }}</strong><span>{{ transfer?.token }}</span></div>
         <div v-else class="payment-fiat-amount">{{ p.payableAmountDisplay }}</div>
+        <p v-if="p.isXRPayAlipay" class="payment-fee-notice"><Info :size="19" aria-hidden="true" /><strong>{{ alipayCopy.reminder }}</strong></p>
         <div class="payment-order-total"><span>{{ copy.orderAmount }}</span><strong>{{ p.formatMoney(p.order.total_amount, p.order.currency) }}</strong></div>
         <div v-if="p.customerFeeApplied" class="payment-financial-row"><span>{{ t('payment.feeAmountLabel') }}</span><strong>{{ p.customerFeeAmountDisplay }}</strong></div>
         <template v-if="p.hasDiscountAmount(p.paymentResult.wallet_paid_amount)">
