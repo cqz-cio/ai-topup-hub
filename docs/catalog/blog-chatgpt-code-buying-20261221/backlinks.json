@@ -1,0 +1,47 @@
+{
+  "status": "published",
+  "publication_approved": true,
+  "target": "/blog/chatgpt-code-buying-guide",
+  "changes": [
+    {
+      "path": "/blog/chatgpt-payment-methods",
+      "area": "Plus 资格说明之后、确认付款之前",
+      "field": "posts.content_json.zh-CN",
+      "before": "<p>付款确认后，在本笔订单领取 PAIPLUS 兑换码，按订单提供的指引进入兑换中心，核对目标账号和套餐后操作。完成后查看兑换记录，再回到该账号确认 Plus 状态及实际起止时间。已经领码的用户可以直接查看具体步骤。<a href=\"/blog/chatgpt-plus-code-guide\">Plus 兑换码领取与使用教程</a></p>",
+      "after": "<p>两款 Plus 都写着“卡密”，该买哪款？下单前先<a href=\"/blog/chatgpt-code-buying-guide\">分清自助兑换码和含账号的商品</a>。</p>\n<p>付款确认后，在本笔订单领取 PAIPLUS 兑换码，按订单提供的指引进入兑换中心，核对目标账号和套餐后操作。完成后查看兑换记录，再回到该账号确认 Plus 状态及实际起止时间。已经领码的用户可以直接查看具体步骤。<a href=\"/blog/chatgpt-plus-code-guide\">Plus 兑换码领取与使用教程</a></p>",
+      "anchor": "分清自助兑换码和含账号的商品",
+      "old_sha256": "48ff72e5db587357dcca3cb29d99cb0e39f034fb7d720cfa2d9506113554974f",
+      "new_sha256": "68a34622fc373baf47f8cc663396665389eab1cf11b68ff3403fadca3f074193",
+      "id": 4,
+      "published_at": "2026-11-09T08:33:59.269458Z",
+      "canonical": "https://www.qzweb.cloud/blog/chatgpt-payment-methods",
+      "title": "ChatGPT 官方充值指南与 GPT Plus 会员订阅步骤"
+    },
+    {
+      "path": "/blog/chatgpt-plus-code-guide",
+      "area": "第一步核对账号之后、第二步保存订单之前",
+      "field": "posts.content_json.zh-CN",
+      "before": "<p>如果账号仍显示 Plus，请先查看<a href=\"/blog/chatgpt-plus-renewal-rules\">原订阅状态和到期续费说明</a>，再核对本站 Plus 兑换码的适用条件。</p>",
+      "after": "<p>如果账号仍显示 Plus，请先查看<a href=\"/blog/chatgpt-plus-renewal-rules\">原订阅状态和到期续费说明</a>，再核对本站 Plus 兑换码的适用条件。</p>\n<p>还没下单？先看看<a href=\"/blog/chatgpt-code-buying-guide\">买码前怎样核对账号和套餐</a>。</p>",
+      "anchor": "买码前怎样核对账号和套餐",
+      "old_sha256": "cf03ef4e6f35d85c6800a3396ea3fd6bece464c80987323f4ecdcdcea2f08ee7",
+      "new_sha256": "fd8a97b01e247d16ba53ae1ec15411df4e53eac64ce0c7ad78f182b15c4da504",
+      "id": 5,
+      "published_at": "2026-11-09T08:33:59.269458Z",
+      "canonical": "https://www.qzweb.cloud/blog/chatgpt-plus-code-guide",
+      "title": "ChatGPT Plus 兑换码怎么用？从领取到核对开通结果"
+    },
+    {
+      "path": "/categories/gpt-recharge",
+      "area": "“Plus、Pro 和 Go 怎么选？”开头，复用首段",
+      "field": "internal/platform/publiccontent/gpt-recharge.json#/sections/0/html",
+      "before": "<p>π星卡社提供独立第三方兑换码服务。先看自己的账号状态，再选套餐。Go 的适用条件请查看下方 Go 商品卡。</p>",
+      "after": "<p>π星卡社提供独立第三方兑换码服务。<a href=\"/blog/chatgpt-code-buying-guide\">第一次买兑换码，先看账号和套餐怎么选</a>。Go 的适用条件请查看下方 Go 商品卡。</p>",
+      "anchor": "第一次买兑换码，先看账号和套餐怎么选",
+      "old_sha256": "63650f9c0a3cb3e7ec42796be0bcfb21ebdd00872e74532f19a650039c5ea039",
+      "new_sha256": "6f19fdfdc35190ae93409c521289552284eb50c66d0b5ac7cd26bb54891a7863",
+      "canonical": "https://www.qzweb.cloud/categories/gpt-recharge",
+      "title": "GPT 充值"
+    }
+  ]
+}

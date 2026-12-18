@@ -1,0 +1,38 @@
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "本站的 ChatGPT 兑换码能当 OpenAI 官方礼品卡用吗？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "不能。π星卡社是独立第三方，与 OpenAI 无隶属关系。本站的码只用于对应订单说明的服务。其他商家发的码，请回到原购买渠道查找适用入口。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "已经支付了，订单还显示未付款，要再付一次吗？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "先别付第二次。把订单号和付款成功的截图留好，遮住无关的个人信息，请客服帮你查这笔钱对应的订单。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "买错了 Plus 兑换码，还没用怎么办？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "先别尝试兑换。如果买的是本站 Plus 自助码，可以联系人工客服申请退款。客服核实卡密有效、还没用过，就会先销毁这张码，再办理退款。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "兑换记录显示成功，账号还是 Free，怎么办？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "先看你登录的是不是刚才充值的账号。账号没错，再按会员未显示的排查步骤往下查。截图里只留必要的状态和提示文字，别把完整卡密、密码、验证码或登录令牌发给别人。"
+      }
+    }
+  ]
+}
