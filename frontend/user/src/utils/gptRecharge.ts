@@ -20,6 +20,7 @@ export function resolveRechargeGuide(links: CatalogLinks) {
   const path = links[guide.path] || ''
   return {
     ...guide, path, categorySlug: path.replace(/^\/categories\//, ''),
+    seoDescription: guide.seoDescription?.trim() || guide.summary,
     productCategories: guide.productCategories.map(slug => links['/categories/' + slug]).filter(Boolean).map(path => path!.replace(/^\/categories\//, '')),
     sections: guide.sections.map(section => ({ ...section, html: rewriteCatalogLinks(section.html, links) })),
     relatedLinks: guide.relatedLinks.map(link => ({ ...link, path: link.path in guide.catalogIdentities ? links[link.path] || '' : link.path })).filter(link => link.path),

@@ -184,7 +184,7 @@ usePageSeo({
   imageWidth: () => Number(categoryMap.value.get(selectedCategory.value || 0)?.seo_meta?.og_image_width) || 0,
   imageHeight: () => Number(categoryMap.value.get(selectedCategory.value || 0)?.seo_meta?.og_image_height) || 0,
   imageAlt: () => pageTitle.value,
-  description: () => isRechargePage.value ? gptRecharge.value.summary : seoText(categoryMap.value.get(selectedCategory.value || 0)?.seo_meta?.description, appStore.locale) || undefined,
+  description: () => isRechargePage.value ? gptRecharge.value.seoDescription : seoText(categoryMap.value.get(selectedCategory.value || 0)?.seo_meta?.description, appStore.locale) || undefined,
 })
 
 onMounted(() => { void initialize() })

@@ -1,0 +1,47 @@
+[
+  {
+    "op": "test",
+    "path": "/id",
+    "value": 30
+  },
+  {
+    "op": "test",
+    "path": "/slug",
+    "value": "chatgpt-plus-code"
+  },
+  {
+    "op": "test",
+    "path": "/title",
+    "value": {
+      "zh-CN": "ChatGPT Plus 兑换码｜菲区｜自动发码"
+    }
+  },
+  {
+    "op": "test",
+    "path": "/seo_meta",
+    "value": {
+      "description": {
+        "en-US": "",
+        "zh-CN": "想给自己的账号自助订阅 ChatGPT Plus，可先核对这款菲区兑换码的条件。适用于从未开通过会员的新账号，或原订阅已到期且会员状态已消失至少 10 分钟的账号。付款后在订单领码，按说明开通一个月 Plus。",
+        "zh-TW": ""
+      },
+      "keywords": {
+        "en-US": "",
+        "zh-CN": "ChatGPT Plus充值兑换码,ChatGPT Plus自助充值,π星卡社",
+        "zh-TW": ""
+      }
+    }
+  },
+  {
+    "op": "add",
+    "path": "/seo_meta/title",
+    "value": {
+      "zh-CN": "ChatGPT Plus 充值｜菲区兑换码，原账号自助开通"
+    }
+  },
+  {
+    "op": "replace",
+    "path": "/seo_meta/description/zh-CN",
+    "value": "付款后在订单里领码，给自己的 ChatGPT 账号开通一个月 Plus。适用于从未开通过会员的新账号，或原订阅已到期且会员状态已消失至少 10 分钟的账号。"
+  }
+]

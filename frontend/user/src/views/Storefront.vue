@@ -398,7 +398,7 @@ const copyWechat = async () => {
   }, 3000)
 }
 const catalogSeoDescription = computed(() => {
-  if (isRechargePage.value) return gptRecharge.value.summary
+  if (isRechargePage.value) return gptRecharge.value.seoDescription
   if (!catalogOnly) return undefined
   if (!currentCategory.value) return pageDescription(appStore.isResellerTenant ? 'resellerProducts' : 'products')
   const saved = seoText(currentCategory.value.seo_meta?.description, appStore.locale)

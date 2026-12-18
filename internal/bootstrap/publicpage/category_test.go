@@ -141,6 +141,10 @@ func TestCategoryUsesVisibleLiveAnonymousProductsAndCurrentPrices(t *testing.T) 
 	if !strings.Contains(page.Content, "/blog/chatgpt-plus-code-guide") || page.SEOTitle == "" {
 		t.Fatal("guide missing")
 	}
+	guide := publiccontent.GPTRecharge()
+	if page.SEOTitle != guide.SEOTitle || page.SEODescription != guide.SEODescription || page.Summary != guide.Summary || page.SEODescription == page.Summary {
+		t.Fatal("category search metadata must stay separate from the visible introduction")
+	}
 	item := f.items["plus"]
 	item.EffectivePriceAmount = nil
 	item.PriceAmount = money.FromDecimal(decimal.NewFromInt(140))

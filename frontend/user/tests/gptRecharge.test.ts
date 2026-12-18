@@ -2,6 +2,15 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { rechargeCardIntro, appendRechargeLinks as appendLinks, gptRecharge, gptRechargeHtml, resolveRechargeGuide, rechargeHtml, rewriteCatalogLinks } from '../src/utils/gptRecharge.ts'
 
+test('category search copy does not replace the visible heading or introduction', () => {
+  const page = resolveRechargeGuide({ [gptRecharge.path]: gptRecharge.path })
+  assert.equal(page.title, 'GPT 充值')
+  assert.equal(page.summary, gptRecharge.summary)
+  assert.equal(page.seoTitle, gptRecharge.seoTitle)
+  assert.equal(page.seoDescription, gptRecharge.seoDescription)
+  assert.notEqual(page.seoDescription, page.summary)
+})
+
 test('selection advice follows the reviewed product copy only on the main Chinese automatic cards', () => {
   const product = { id: 31, fulfillment_type: 'auto', description: { 'zh-CN': '适用账号。领取兑换码。' } }
   for (const id of [30, 31, 32]) assert.equal(rechargeCardIntro({ ...product, id }, 'zh-CN', false), '适用账号')

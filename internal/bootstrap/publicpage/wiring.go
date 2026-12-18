@@ -283,7 +283,7 @@ func (s *source) Category(ctx context.Context, slug string) (publicpage.Page, er
 	guide := publiccontent.GPTRecharge().Resolve(publiccontent.CatalogLinks(ctx))
 	if slug == guide.CategorySlug && isMainSite(ctx) {
 		page.Title, page.SEOTitle, page.Summary, page.Content = guide.Title, guide.SEOTitle, guide.Summary, guide.HTML()
-		page.SEODescription = guide.Summary
+		page.SEODescription = guide.SEODescription
 	} else if publiccontent.NeedsDescription(page.SEODescription, page.Title) {
 		names := make([]string, 0, len(page.Items))
 		for _, item := range page.Items {
