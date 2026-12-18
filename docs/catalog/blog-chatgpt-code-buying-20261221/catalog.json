@@ -7,9 +7,9 @@
   "language": "zh-CN",
   "target_keyword": "ChatGPT 兑换码",
   "review_week": "2026-12-21/2026-12-27",
-  "is_published": false,
+  "is_published": true,
   "publication_approved": true,
-  "published_at": null,
+  "published_at": "2026-12-18T06:37:20.214429+00:00",
   "body_file": "chatgpt-code-buying-guide.html",
   "body_sha256": "0b717c2acd9c1af965ea3406fb1d46c1dfe41490d7fc38912ff7efa3f4c41450",
   "links": [
@@ -25,5 +25,6 @@
     "/about",
     "/blog/chatgpt-membership-not-active"
   ],
-  "faq_generated_from_visible_text": true
+  "faq_generated_from_visible_text": true,
+  "article_id": 17
 }
