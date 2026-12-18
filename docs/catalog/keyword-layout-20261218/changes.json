@@ -1,0 +1,58 @@
+{
+  "site": "https://www.qzweb.cloud",
+  "field": "content_json.zh-CN",
+  "documents": [
+    {
+      "slug": "chatgpt-payment-methods",
+      "search": "ChatGPT 充值方式",
+      "intent": "还没选好套餐的人先比较开通条件。已决定开通 Plus 的人仍能直接查看商品。",
+      "id": 4,
+      "edits": [
+        {
+          "before": "<p>π星卡社提供独立第三方兑换服务，与 OpenAI 无隶属关系。本站 Plus 自助兑换码使用菲区 PH／PHP 渠道，",
+          "after": "<p>π星卡社提供独立第三方兑换服务，与 OpenAI 无隶属关系。还没选好套餐？可以先<a href=\"/categories/gpt-recharge\">比较 Plus、Pro 和 Go 的开通条件</a>。</p>\n<p>本站 Plus 自助兑换码使用菲区 PH／PHP 渠道，"
+        },
+        {
+          "before": "可按自己的需求查看本站当前商品。选择菲区 Pro 时，再核对普通开通和续费绑卡各自的账号条件。<a href=\"/categories/gpt-recharge\">GPT 充值商品与购买须知</a> · <a href=\"/blog/chatgpt-ph-recharge-guide\">菲区 Pro 购买前核对</a>",
+          "after": "在本站的「GPT 充值」分类里，可以对照 Plus 和 Pro 的开通条件。如果考虑菲区 Pro，先看<a href=\"/blog/chatgpt-ph-recharge-guide\">普通开通和续费绑卡各适合哪种账号</a>。"
+        }
+      ],
+      "before_sha256": "13f715d12cf7679d58f2b23f8d30a542f0143c5c5f43707385dbce4817608274",
+      "after_sha256": "48ff72e5db587357dcca3cb29d99cb0e39f034fb7d720cfa2d9506113554974f",
+      "published_at": "2026-11-09T08:33:59.269458Z",
+      "title": "ChatGPT 官方充值指南与 GPT Plus 会员订阅步骤"
+    },
+    {
+      "slug": "chatgpt-plus-code-guide",
+      "search": "ChatGPT Plus 兑换码怎么用",
+      "intent": "已经兑换却没看到会员的人能从疑问处直接开始排查，不需要重复购买。",
+      "id": 5,
+      "edits": [
+        {
+          "before": "<strong>显示成功，但账号仍未开通：</strong>核对是不是同一账号，提供处理结果与套餐状态截图；不要公开完整卡密或登录 token。",
+          "after": "<strong>显示成功，但账号仍未开通：</strong>先确认你登录的是兑换时使用的账号。如果账号没错，按<a href=\"/blog/chatgpt-membership-not-active\">会员仍未显示时的排查步骤</a>查看处理状态。需要客服协助时，提供处理结果和遮挡敏感信息后的套餐状态截图，不要公开完整卡密或登录 token。"
+        }
+      ],
+      "before_sha256": "07b26b1b8042509fa85ad28de0100ba8122c0d7117b85e280294d20e4ee17d17",
+      "after_sha256": "cf03ef4e6f35d85c6800a3396ea3fd6bece464c80987323f4ecdcdcea2f08ee7",
+      "published_at": "2026-11-09T08:33:59.269458Z",
+      "title": "ChatGPT Plus 兑换码怎么用？从领取到核对开通结果"
+    },
+    {
+      "slug": "chatgpt-code-region-check",
+      "search": "GPT 兑换码",
+      "intent": "核对地区的读者能提前判断菲区指南讲的是 Pro 的开通与续费。",
+      "id": 9,
+      "edits": [
+        {
+          "before": "<p>延伸阅读：<a href=\"/blog/chatgpt-ph-recharge-guide\">菲区 ChatGPT 充值怎么选、怎么兑</a>。</p>",
+          "after": "<p>延伸阅读：<a href=\"/blog/chatgpt-ph-recharge-guide\">菲区 Pro 普通开通与续费绑卡怎么选</a>。</p>"
+        }
+      ],
+      "before_sha256": "23b928b57ed850278b07e93da739985e7a3e00ec92973122a7823e6b4e924eb6",
+      "after_sha256": "2f524426b1aaa047e2f989ca2b6eff58d247fb8c1d553ffab36363c7a8c55dfa",
+      "published_at": "2026-11-10T05:40:08.83608Z",
+      "title": "不同地区的 GPT 兑换码能通用吗？购买前如何核对？"
+    }
+  ]
+}
