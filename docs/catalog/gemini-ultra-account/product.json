@@ -1,0 +1,33 @@
+{
+  "source": "https://heflower.com/item/488",
+  "slug": "gemini-ultra-account",
+  "title": "Gemini Ultra 5×/20× 成品号",
+  "description": "目前接受预订，补货后人工发货，暂无确定发货日期。每件交付一个已开通 Gemini Ultra 的账号，地区随机。5× 有三款可选，20× 仅限网页版。查看交付内容前请开启录屏。",
+  "seo_title": "Gemini Ultra 5× / 20× 成品账号｜规格、领取与首登质保",
+  "keywords": "Gemini Ultra,5×,20×,成品账号,网页版,人工交付",
+  "image": "/uploads/catalog/manual/gemini-logo-3c396c9e5020.webp",
+  "tags": ["Gemini Ultra", "人工交付", "预订"],
+  "instructions": "请先开启录屏，再查看交付内容，连续录到首次登录完成并核对 Ultra 标识，或出现错误提示。请按订单所选规格核对账号资料。遇到密码错误或首次登录未显示 Ultra，请保留录屏并提供订单号、发生时间和脱敏截图。请勿发送密码、验证码、密钥或 RT。",
+  "skus": [
+    {
+      "code": "GEM-ULTRA-5X-FIRST",
+      "label": "5× 成品（质保首登）",
+      "price": "387.00"
+    },
+    {
+      "code": "GEM-ULTRA-5X-RT",
+      "label": "5× 成品（带 RT，可直接导入凭证）",
+      "price": "508.00"
+    },
+    {
+      "code": "GEM-ULTRA-5X-WEB-FIRST",
+      "label": "5× 成品（仅限网页版，质保首登）",
+      "price": "147.00"
+    },
+    {
+      "code": "GEM-ULTRA-20X-WEB-FIRST",
+      "label": "20× 成品（仅限网页版，质保首登）",
+      "price": "259.00"
+    }
+  ]
+}

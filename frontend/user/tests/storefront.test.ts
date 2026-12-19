@@ -60,6 +60,38 @@ test('price sorting uses numeric displayed prices, includes credits and preserve
   assert.deepEqual(rows.map(p => p.id), [1, 2, 3, 4])
 })
 
+const sku = (price_amount: string) => ({
+  is_active: true, is_sold_out: false, stock_status: 'unlimited', price_amount,
+})
+
+test('cards and sorting use the lowest available SKU without changing the first selection', () => {
+  const pro = product({ slug: 'gemini-pro-account', effective_price_amount: '88.00',
+    skus: ['88.00','82.60','27.60','108.00','115.00','125.00','125.00'].map(sku) })
+  const ultra = product({ id: 2, slug: 'gemini-ultra-account', price_amount: '387.00',
+    skus: ['387.00','508.00','147.00','259.00'].map(sku) })
+  const rows = [ultra, product({ id: 3, price_amount: '50' }), pro]
+  assert.equal(storefrontPrice(pro), 27.6)
+  assert.equal(storefrontPrice(ultra), 147)
+  assert.deepEqual(sortStorefrontProducts(rows).map(p => p.id), [1, 3, 2])
+  assert.deepEqual(sortStorefrontProducts(rows, 'desc').map(p => p.id), [2, 3, 1])
+  assert.equal(pro.skus?.[0]?.price_amount, '88.00')
+  assert.equal(ultra.skus?.[0]?.price_amount, '387.00')
+})
+
+test('inactive, sold out, invalid or hidden SKU prices cannot lower the starting price', () => {
+  const item = product({ skus: [
+    sku('88'), { ...sku('27.60'), is_sold_out: true }, { ...sku('10'), is_active: false },
+    { ...sku('2'), stock_status: 'out_of_stock' }, { ...sku('1'), price_unavailable: true },
+    sku('bad'), { ...sku('82.60'), effective_price_amount: '64.50' },
+    { ...sku('108'), promotion_price_amount: '61.50' },
+  ] })
+  assert.equal(storefrontPrice(item), 61.5)
+  assert.equal(storefrontPrice({ ...item, timed_offer: {}, effective_price_amount: '71' }), 71)
+  assert.equal(storefrontPrice({ ...item, price_unavailable: true }), null)
+  assert.equal(storefrontPrice(product({ skus: [sku('88'), { ...sku('90'), effective_price_amount: '0' }] })), 0)
+  assert.equal(storefrontPrice(product({ skus: [sku(''), sku('-1')] })), 88)
+})
+
 test('unknown prices stay last in either direction and ties preserve source order', () => {
   const rows = [
     product({ id: 1, price_amount: null }),

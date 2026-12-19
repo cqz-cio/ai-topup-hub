@@ -1,4 +1,8 @@
-export interface StorefrontProduct {
+import { stocked, storefrontPrice, type StorefrontPricing } from './storefrontPricing.ts'
+
+export { storefrontPrice }
+
+export interface StorefrontProduct extends StorefrontPricing {
   id: number
   slug: string
   slug_aliases?: string[]
@@ -6,23 +10,13 @@ export interface StorefrontProduct {
   description?: unknown
   category?: { name?: unknown; slug?: string; slug_aliases?: string[] }
   images?: string[] | { images?: string[] }
-  price_amount: unknown
-  effective_price_amount?: unknown
   pricing_member_level_id?: number
-  promotion_price_amount?: unknown
   fulfillment_type?: string
   purchase_type?: string
-  is_sold_out?: boolean
-  stock_status?: string
   stock_display_mode?: string
   stock_quantity_hidden?: boolean
   auto_stock_available?: unknown
   manual_stock_available?: unknown
-  skus?: Array<{
-    is_active?: boolean
-    is_sold_out?: boolean
-    stock_status?: string
-  }>
 }
 
 export function storefrontText(value: unknown, locale = 'zh-CN'): string {
@@ -46,23 +40,6 @@ export function populatedStorefrontCategories(
   return [...new Set([...directory.filter((name) => populated.has(name)), ...populated])]
 }
 
-const parseAmount = (value: unknown): number | null => {
-  if (typeof value !== 'number' && typeof value !== 'string') return null
-  if (typeof value === 'string' && !/^\d+(\.\d+)?$/.test(value.trim()))
-    return null
-  const amount = Number(value)
-  return Number.isFinite(amount) && amount >= 0 ? amount : null
-}
-
-export function storefrontPrice(product: StorefrontProduct): number | null {
-  const base = parseAmount(product.price_amount)
-  if (base === null) return null
-  const effective = parseAmount(product.effective_price_amount)
-  if (effective !== null && effective <= base) return effective
-  const promotion = parseAmount(product.promotion_price_amount)
-  return promotion !== null && promotion < base ? promotion : base
-}
-
 export type StorefrontPriceOrder = 'asc' | 'desc'
 
 // Use the same effective price as the card. Missing prices stay last in either
@@ -84,9 +61,6 @@ export function canPurchaseStorefrontProduct(
   product: StorefrontProduct,
 ): boolean {
   if (!product.slug || storefrontPrice(product) === null) return false
-  const stocked = (row: { is_sold_out?: boolean; stock_status?: string }) =>
-    row.is_sold_out === false &&
-    ['in_stock', 'low_stock', 'unlimited'].includes(row.stock_status || '')
   if (!stocked(product)) return false
   if (product.skus?.length) {
     return product.skus.some((sku) => sku.is_active === true && stocked(sku))

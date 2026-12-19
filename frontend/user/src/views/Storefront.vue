@@ -313,7 +313,7 @@ const formattedPrice = (product: StorefrontProduct) => {
       style: 'currency',
       currency,
       useGrouping: false,
-      minimumFractionDigits: 0,
+      minimumFractionDigits: (product.skus?.length ?? 0) > 1 && !Number.isInteger(amount) ? 2 : 0,
       maximumFractionDigits: 2,
     }).format(amount)
   } catch {
