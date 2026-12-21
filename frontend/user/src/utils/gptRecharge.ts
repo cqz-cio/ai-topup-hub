@@ -1,5 +1,6 @@
 import guide from '../../../../internal/platform/publiccontent/gpt-recharge.json' with { type: 'json' }
 import { storefrontText, type StorefrontProduct } from './storefront.ts'
+import { isPro100Product, pro100 } from './pro100.ts'
 
 export const gptRecharge = guide
 export const gptRechargeHtml = guide.sections.map(section => `<h2>${section.title}</h2>${section.html}`).join('')
@@ -42,7 +43,10 @@ export function rechargeHtml(resolved: ReturnType<typeof resolveRechargeGuide>):
   return resolved.sections.map(section => `<h2>${section.title}</h2>${section.html}`).join('')
 }
 
-export function appendRechargeLinks(content: string, kind: 'product' | 'article', slug: string, category: string, isReseller: boolean, links: CatalogLinks = {}): string {
+export function appendRechargeLinks(
+  content: string, kind: 'product' | 'article', slug: string, category: string, isReseller: boolean,
+  links: CatalogLinks = {}, product?: Pick<StorefrontProduct, 'title' | 'fulfillment_type'>,
+): string {
   if (isReseller) return content
   const guide = resolveRechargeGuide(links)
   content = rewriteCatalogLinks(content, links)
@@ -51,6 +55,12 @@ export function appendRechargeLinks(content: string, kind: 'product' | 'article'
     ? guide.productCategories.includes(category) || permanentProduct
     : guide.blogSlugs.includes(slug))) return content
   const related = guide.relatedLinks.filter(link => link.path !== `/blog/${slug}` && !content.includes(link.path))
+  const compare = kind === 'article'
+    ? slug === pro100.relatedArticle
+    : category === guide.categorySlug && product && isPro100Product(product)
+  if (compare && !content.includes(`href="${pro100.path}"`) && !content.includes(`href='${pro100.path}'`)) {
+    related.unshift({ path: pro100.path, title: pro100.linkTitle })
+  }
   if (!related.length) return content
   return content + `<h2>${guide.relatedHeading}</h2><ul>` + related.map(link => `<li><a href="${link.path}">${link.title}</a></li>`).join('') + '</ul>'
 }

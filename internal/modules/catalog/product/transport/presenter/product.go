@@ -14,6 +14,7 @@ import (
 
 // Product 是公开商品响应。
 type Product struct {
+	PriceUnavailable     bool              `json:"price_unavailable,omitempty"`
 	SlugAliases          []string          `json:"slug_aliases,omitempty"`
 	ID                   uint              `json:"id"`
 	CategoryID           uint              `json:"category_id"`
@@ -102,6 +103,7 @@ func WholesalePrices(tiers productdomain.WholesalePriceTiers) []WholesalePrice {
 
 // SKU 是公开商品 SKU 响应。
 type SKU struct {
+	PriceUnavailable    bool         `json:"price_unavailable,omitempty"`
 	ID                  uint         `json:"id"`
 	SKUCode             string       `json:"sku_code"`
 	SpecValues          jsonmap.JSON `json:"spec_values"`

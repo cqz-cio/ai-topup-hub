@@ -1,0 +1,13 @@
+{
+  "path": "/products/chatgpt-pro-100",
+  "title": "ChatGPT Pro 100 选购",
+  "seoTitle": "ChatGPT Pro 100 充值｜各地区价格与开通条件",
+  "seoDescription": "比较 ChatGPT Pro 100 美元档当前可购的地区和售价，按价格从低到高查看。下单前核对设备、账号地区和已有订阅，进入对应商品页查看兑换方式。",
+  "summary": "100 美元指套餐档位。商品按当前售价从低到高排列，同价的两款也可能有不同的开通条件。",
+  "linkTitle": "比较 Pro 100 各地区售价和开通条件",
+  "relatedArticle": "chatgpt-code-region-check",
+  "empty": "目前没有可购买的 Pro 100 商品",
+  "guide": "<h2>同样的价格，选哪款？</h2><p>点开商品详情，先对照账号地区、设备和兑换方式。标有 iOS 的款式要单独看设备要求。请勿把登录会话凭证交给他人。</p><p><a href=\"/blog/chatgpt-code-region-check\">购买前如何核对地区？</a></p><h2>原来的订阅还没到期怎么办？</h2><p>先看所选商品是否要求原订阅结束，或会不会覆盖剩余时间。需要续费时，别把普通开通当成续费。拿不准时先咨询客服。</p><p><a href=\"/categories/gpt-recharge\">查看其他 GPT 充值方案</a></p>",
+  "titlePattern": "^(chat)?gptpro(100(美金|美元|usd)|(usd|us\\$|\\$)100([^0-9.]|$)|100([（(｜|·【-]|$))",
+  "excludePattern": "成品|账号出售|帐号出售|共享|合租|续费|绑卡|人工|代充|代开|拼车|补差|试用|兑换教程|pro(200|500)|[+＋/／](200|500)"
+}

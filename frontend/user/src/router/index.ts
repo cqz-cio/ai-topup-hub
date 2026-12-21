@@ -7,6 +7,7 @@ import { templateView } from '../templates/registry'
 import { GOOGLE_REDIRECT_FRONTEND_CALLBACK_PATH } from '../utils/googleRedirect'
 import { completedCheckoutReturnPath } from '../utils/checkoutNavigation'
 import { hasSpareBandwidth } from '../utils/mediaLoading'
+import pro100 from '../../../../internal/platform/publiccontent/pro-100.json'
 
 type RouteComponentLoader = () => Promise<unknown>
 
@@ -127,6 +128,12 @@ const router = createRouter({
                     ? templateView('Home', homeViewLoader)()
                     : templateView('Products', productsViewLoader)()
             },
+        },
+        {
+            path: pro100.path,
+            name: 'pro100-selection',
+            component: productsViewLoader,
+            beforeEnter: () => useAppStore().isResellerTenant ? { name: 'products' } : true,
         },
         {
             path: '/products/:slug',

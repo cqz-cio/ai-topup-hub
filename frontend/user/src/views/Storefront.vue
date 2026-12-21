@@ -26,8 +26,9 @@
 
     <main id="catalog-content" class="catalog-section" tabindex="-1">
       <div class="catalog-toolbar">
-        <div><p class="commerce-eyebrow">{{ t('shopUi.catalog') }}</p><component :is="catalogOnly ? 'h1' : 'h2'" class="catalog-title">{{ isRechargePage ? gptRecharge.title : (search.trim() ? t('shopUi.searchResults') : (categoryHeading || (catalogOnly ? t('shopUi.productsTitle') : t('shopUi.allProducts')))) }}<span v-if="!initialLoading && !loadFailed" role="status">{{ t('shopUi.productCount', { count: visibleProducts.length }) }}</span></component></div>
-        <label class="catalog-search">
+        <div><p class="commerce-eyebrow">{{ t('shopUi.catalog') }}</p><component :is="catalogOnly ? 'h1' : 'h2'" class="catalog-title">{{ guideTitle || (search.trim() ? t('shopUi.searchResults') : (categoryHeading || (catalogOnly ? t('shopUi.productsTitle') : t('shopUi.allProducts')))) }}<span v-if="!initialLoading && !loadFailed" role="status">{{ t('shopUi.productCount', { count: visibleProducts.length }) }}</span></component></div>
+        <RouterLink v-if="isPro100Page && gptRecharge.path" :to="gptRecharge.path" class="store-text-link">查看全部 GPT 充值方案<ArrowRight :size="14" aria-hidden="true" /></RouterLink>
+        <label v-else-if="!isPro100Page" class="catalog-search">
           <Search :size="18" aria-hidden="true" /><span class="sr-only">{{ t('shopUi.search') }}</span>
           <input v-model="search" type="search" :placeholder="t('shopUi.search')" />
         </label>
@@ -58,7 +59,8 @@
         <div class="catalog-main">
           <RouterLink v-if="!catalogOnly && !appStore.isResellerTenant && gptRecharge.path" :to="gptRecharge.path" class="mobile-recharge-link store-text-link">GPT 充值方案与购买须知<ArrowUpRight :size="14" aria-hidden="true" /></RouterLink>
           <p v-if="isRechargePage" class="recharge-intro">{{ gptRecharge.summary }} <a class="store-text-link" href="#gpt-recharge-guide">查看购买须知<ArrowRight :size="14" aria-hidden="true" /></a></p>
-          <div class="delivery-notice"><Info :size="15" aria-hidden="true" /><p><span class="full-delivery-hint">{{ t('shopUi.deliveryNotice') }}</span><span class="compact-delivery-hint">{{ t('shopUi.chooseProductHint') }}</span></p></div>
+          <p v-if="isPro100Page" class="recharge-intro">{{ pro100.summary }} <a class="store-text-link" href="#pro100-guide">怎么选地区<ArrowRight :size="14" aria-hidden="true" /></a></p>
+          <div v-else class="delivery-notice"><Info :size="15" aria-hidden="true" /><p><span class="full-delivery-hint">{{ t('shopUi.deliveryNotice') }}</span><span class="compact-delivery-hint">{{ t('shopUi.chooseProductHint') }}</span></p></div>
           <div v-if="initialLoading" class="product-grid" :aria-label="t('shopUi.loading')" aria-busy="true">
             <div v-for="index in 6" :key="index" class="product-skeleton"><div></div><p></p><p></p><p></p></div>
           </div>
@@ -66,15 +68,19 @@
             <PackageOpen :size="36" aria-hidden="true" /><h3>{{ t('shopUi.loadFailed') }}</h3><p>{{ t('shopUi.loadFailedHint') }}</p>
             <button type="button" class="store-button is-primary" :disabled="refreshing" @click="refreshProducts">{{ refreshing ? t('shopUi.reloading') : t('shopUi.reload') }}</button>
           </div>
+          <div v-else-if="isPro100Page && !visibleProducts.length" class="catalog-empty" role="status">
+            <PackageOpen :size="36" aria-hidden="true" /><h3>{{ pro100.empty }}</h3>
+            <button type="button" class="store-button" :disabled="refreshing" @click="refreshProducts">{{ refreshing ? t('shopUi.reloading') : t('shopUi.reload') }}</button>
+          </div>
           <div v-else-if="visibleProducts.length === 0" class="catalog-empty">
             <PackageOpen :size="36" aria-hidden="true" /><h3>{{ t(products.length ? 'shopUi.noMatch' : 'shopUi.noProducts') }}</h3><p>{{ t(products.length ? 'shopUi.noMatchHint' : 'shopUi.noProductsHint') }}</p>
             <button v-if="products.length" type="button" class="store-button" @click="clearFilters">{{ t('shopUi.allProducts') }}</button>
           </div>
           <template v-else>
           <section v-for="group in visibleProductGroups" :key="group.category" class="catalog-group" :aria-label="group.category">
-          <header class="catalog-group-heading">
+          <header v-if="!isPro100Page" class="catalog-group-heading">
             <h3>{{ group.category }}<span>{{ t('shopUi.productCount', { count: group.products.length }) }}</span></h3>
-            <RouterLink v-if="!isRechargePage && !appStore.isResellerTenant && group.products.some(product => gptRecharge.productCategories.includes(product.category?.slug || ''))" :to="gptRecharge.path" class="store-text-link">GPT 充值方案与购买须知<ArrowUpRight :size="14" aria-hidden="true" /></RouterLink>
+            <RouterLink v-if="!guideTitle && !appStore.isResellerTenant && group.products.some(product => gptRecharge.productCategories.includes(product.category?.slug || ''))" :to="gptRecharge.path" class="store-text-link">GPT 充值方案与购买须知<ArrowUpRight :size="14" aria-hidden="true" /></RouterLink>
             <OceanPriceSort
               :model-value="categoryPriceOrders[group.category] || 'asc'"
               :category="group.category"
@@ -93,7 +99,10 @@
           </div>
           </section>
           </template>
-          <p class="catalog-note">{{ t('shopUi.catalogHint') }}</p>
+          <p v-if="!isPro100Page" class="catalog-note">{{ t('shopUi.catalogHint') }}</p>
+          <section v-if="isPro100Page" id="pro100-guide" class="recharge-guide" aria-label="Pro 100 选购说明">
+            <ProductDetailContent :html="pro100Guide" reading-surface />
+          </section>
           <section v-if="isRechargePage && !initialLoading && !loadFailed" id="gpt-recharge-guide" class="recharge-guide" aria-label="GPT 充值购买须知">
             <ProductDetailContent :html="gptRechargeHtml" reading-surface />
           </section>
@@ -130,7 +139,8 @@ import { schemaJSON } from '../utils/siteIdentity'
 import { categoryPageTitle } from '../utils/pageTitles'
 import type { PublicCategory } from '../utils/category'
 import { seoText } from '../utils/seo'
-import { rechargeCardIntro, resolveRechargeGuide, rechargeHtml } from '../utils/gptRecharge'
+import { rechargeCardIntro, resolveRechargeGuide, rechargeHtml, rewriteCatalogLinks } from '../utils/gptRecharge'
+import { pro100, pro100Products, pro100Price } from '../utils/pro100'
 import ProductDetailContent from '../components/product/ProductDetailContent.vue'
 import AnnouncementModal from '../components/AnnouncementModal.vue'
 import CodexCreditsSection from '../components/commerce/CodexCreditsSection.vue'
@@ -163,6 +173,9 @@ const appStore = useAppStore()
 const gptRecharge = computed(() => resolveRechargeGuide(appStore.config?.catalog_links || {}))
 const gptRechargeHtml = computed(() => rechargeHtml(gptRecharge.value))
 const isRechargePage = computed(() => catalogOnly && route.params.slug === gptRecharge.value.categorySlug && !appStore.isResellerTenant)
+const isPro100Page = computed(() => catalogOnly && route.name === 'pro100-selection' && !appStore.isResellerTenant)
+const guideTitle = computed(() => isPro100Page.value ? pro100.title : isRechargePage.value ? gptRecharge.value.title : '')
+const pro100Guide = computed(() => rewriteCatalogLinks(pro100.guide, appStore.config?.catalog_links || {}))
 const { shouldShow } = useAnnouncement()
 const activeAnnouncement = computed<HomeAnnouncement | undefined>(() => appStore.config?.announcement)
 const announcementVisible = ref(false)
@@ -220,6 +233,11 @@ const syncCategoryFromRoute = () => {
     if (!categories.value.includes(selectedCategory.value)) selectedCategory.value = ''
     return
   }
+  if (isPro100Page.value) {
+    const row = products.value.find(product => product.category?.slug === gptRecharge.value.categorySlug)
+    selectedCategory.value = row ? productCategory(row) : ''
+    return
+  }
   const category = route.name === 'category-products'
     ? categoryRows.value.find((row) => row.slug === route.params.slug || row.slug_aliases?.includes(String(route.params.slug)))
     : undefined
@@ -241,13 +259,13 @@ const selectCategory = (category: string) => {
   const row = categoryRows.value.find((item) => storefrontText(item.name, appStore.locale) === category)
   if (category && row?.slug) {
     void router.replace({ name: 'category-products', params: { slug: row.slug } })
-  } else if (!category && route.name === 'category-products') {
+  } else if (!category && (route.name === 'category-products' || isPro100Page.value)) {
     void router.replace({ name: 'products' })
   }
 }
 watch(() => [route.name, route.params.slug, appStore.locale], syncCategoryFromRoute)
 const visibleProducts = computed(() =>
-  products.value.filter((product) => {
+  isPro100Page.value ? pro100Products(products.value, gptRecharge.value.categorySlug) : products.value.filter((product) => {
     if (
       selectedCategory.value &&
       productCategory(product) !== selectedCategory.value
@@ -258,7 +276,9 @@ const visibleProducts = computed(() =>
 )
 // Share the directory order instead of promoting credits ahead of every category.
 const visibleProductGroups = computed(() =>
-  categories.value
+  isPro100Page.value
+    ? [{ category: '可购的 Pro 100 商品', products: visibleProducts.value, hasCredits: false }]
+    : categories.value
     .map((category) => ({
       category,
       products: sortStorefrontProducts(
@@ -305,7 +325,7 @@ watch(() => orderedProducts.value.map(product => {
   onCleanup(warmCatalogImages(images.split('\n')))
 }, { flush: 'post' })
 const formattedPrice = (product: StorefrontProduct) => {
-  const amount = storefrontPrice(product)
+  const amount = isPro100Page.value ? pro100Price(product) : storefrontPrice(product)
   if (amount === null) return '—'
   const currency = String(appStore.config?.currency || 'CNY').toUpperCase()
   try {
@@ -398,6 +418,7 @@ const copyWechat = async () => {
   }, 3000)
 }
 const catalogSeoDescription = computed(() => {
+  if (isPro100Page.value) return pro100.seoDescription
   if (isRechargePage.value) return gptRecharge.value.summary
   if (!catalogOnly) return undefined
   if (!currentCategory.value) return pageDescription(appStore.isResellerTenant ? 'resellerProducts' : 'products')
@@ -406,13 +427,13 @@ const catalogSeoDescription = computed(() => {
   return needsDescription(saved, name) ? catalogDescription(name, orderedProducts.value.map(productTitle)) : saved
 })
 usePageSeo({
-  title: () => isRechargePage.value ? gptRecharge.value.seoTitle : catalogOnly ? (seoText(currentCategory.value?.seo_meta?.title, appStore.locale) || categoryHeading.value || t('shopUi.productsTitle')) : undefined,
+  title: () => isPro100Page.value ? pro100.seoTitle : isRechargePage.value ? gptRecharge.value.seoTitle : catalogOnly ? (seoText(currentCategory.value?.seo_meta?.title, appStore.locale) || categoryHeading.value || t('shopUi.productsTitle')) : undefined,
   description: () => catalogSeoDescription.value,
   image: () => seoText(currentCategory.value?.seo_meta?.og_image, appStore.locale) || currentCategory.value?.icon || '',
   imageWidth: () => Number(currentCategory.value?.seo_meta?.og_image_width) || 0,
   imageHeight: () => Number(currentCategory.value?.seo_meta?.og_image_height) || 0,
-  imageAlt: () => isRechargePage.value ? gptRecharge.value.title : catalogOnly ? (categoryHeading.value || t('shopUi.productsTitle')) : t('shopUi.heroTitle') + t('shopUi.heroAccent'),
-  canonicalPath: () => currentCategory.value?.slug ? '/categories/' + currentCategory.value.slug : catalogOnly ? route.path : '/',
+  imageAlt: () => guideTitle.value || (catalogOnly ? (categoryHeading.value || t('shopUi.productsTitle')) : t('shopUi.heroTitle') + t('shopUi.heroAccent')),
+  canonicalPath: () => isPro100Page.value ? pro100.path : currentCategory.value?.slug ? '/categories/' + currentCategory.value.slug : catalogOnly ? route.path : '/',
 })
 useHead(() => {
   if (!catalogOnly && !appStore.isResellerTenant) {
@@ -427,8 +448,8 @@ useHead(() => {
   const origin = String(appStore.config?.brand?.site_url || window.location.origin).replace(/\/+$/, '')
   const items = orderedProducts.value
   const schema = {
-    '@context': 'https://schema.org', '@type': 'CollectionPage', name: isRechargePage.value ? gptRecharge.value.title : (seoText(currentCategory.value?.seo_meta?.title, appStore.locale) || categoryHeading.value || t('shopUi.productsTitle')),
-    description: catalogSeoDescription.value, url: origin + route.path,
+    '@context': 'https://schema.org', '@type': 'CollectionPage', name: guideTitle.value || (seoText(currentCategory.value?.seo_meta?.title, appStore.locale) || categoryHeading.value || t('shopUi.productsTitle')),
+    description: catalogSeoDescription.value, url: origin + (isPro100Page.value ? pro100.path : route.path),
     mainEntity: { '@type': 'ItemList', itemListElement: items.map((product, index) => ({
       '@type': 'ListItem', position: index + 1, name: productTitle(product), url: `${origin}/products/${encodeURIComponent(product.slug)}`,
     })) },

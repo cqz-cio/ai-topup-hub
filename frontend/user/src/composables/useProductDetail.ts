@@ -72,7 +72,7 @@ export function useProductDetail(options: { onLoaded?: () => void } = {}) {
   const product = ref<any>(null)
   const readingContent = computed(() => appendDeliveryPolicy(appendRechargeLinks(
     getLocalizedText(product.value?.content), 'product', product.value?.slug || '',
-    product.value?.category?.slug || '', appStore.isResellerTenant, appStore.config?.catalog_links || {},
+    product.value?.category?.slug || '', appStore.isResellerTenant, appStore.config?.catalog_links || {}, product.value,
   ), appStore.isResellerTenant))
   const contactFirst = computed(() => isContactFirstProduct(product.value?.slug))
   const { openContact } = useProductContact()

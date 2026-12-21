@@ -29,7 +29,7 @@ func TestPaymentCallbackImplementationIsSplitByResponsibility(t *testing.T) {
 			"hasManualFulfillmentItems", "enqueueManualFulfillmentPendingAsync",
 		},
 		"payment_service_notification_payload.go": {
-			"buildOrderNotificationPayload", "buildWalletRechargeNotificationPayload",
+			"buildOrderNotificationPayload", "buildWalletRechargeNotificationPayload", "walletRechargePaidAmount",
 			"buildManualFulfillmentNotificationPayload", "notificationTemplateLocale",
 			"resolveNotificationCustomer", "resolveUserNotificationIdentity",
 			"notificationPaymentChannel", "notificationPayloadString",

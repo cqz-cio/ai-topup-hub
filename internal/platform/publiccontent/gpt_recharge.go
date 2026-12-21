@@ -115,7 +115,11 @@ func (g RechargeGuide) AppendRelated(content, kind, slug, category string) strin
 	}
 	var links strings.Builder
 	for _, link := range g.RelatedLinks {
-		if link.Path == "/blog/"+slug || strings.Contains(content, link.Path) {
+		exists := strings.Contains(content, link.Path)
+		if link.Path == pro100.Path {
+			exists = strings.Contains(content, `href="`+link.Path+`"`) || strings.Contains(content, "href='"+link.Path+"'")
+		}
+		if link.Path == "/blog/"+slug || exists {
 			continue
 		}
 		links.WriteString(`<li><a href="` + html.EscapeString(link.Path) + `">` + html.EscapeString(link.Title) + `</a></li>`)
