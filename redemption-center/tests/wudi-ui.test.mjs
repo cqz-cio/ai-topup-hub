@@ -24,14 +24,14 @@ for (const key of [
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const { createRoot } = await import("react-dom/client");
 const directory = fileURLToPath(
-  new URL("../node_modules/.cache/wudi-ui-tests/", import.meta.url),
+  new URL("../.test-cache/wudi-ui-tests/", import.meta.url),
 );
 await mkdir(directory, { recursive: true });
 const output = resolve(directory, `components-${process.pid}.mjs`);
 await build({
   stdin: {
     contents:
-      "export { WudiV2Flow } from './src/WudiV2Flow.jsx'; export { LinkRecharge } from './src/WudiLinkFlow.jsx';",
+      "export { WudiV2Flow } from './src/WudiV2Flow.jsx'; export { LinkRecharge } from './src/WudiLinkFlow.jsx'; export { Recharge } from './src/App.jsx';",
     resolveDir: fileURLToPath(new URL("../", import.meta.url)),
     loader: "jsx",
   },
@@ -40,10 +40,11 @@ await build({
   platform: "node",
   format: "esm",
   jsx: "automatic",
+  loader: {".css":"empty"},
   external: ["react", "react-dom", "lucide-react", "xlsx"],
   logLevel: "silent",
 });
-const { WudiV2Flow, LinkRecharge } = await import(pathToFileURL(output));
+const { WudiV2Flow, LinkRecharge, Recharge } = await import(pathToFileURL(output));
 const card = "PAIPLUS-AAAAAAAAAA-BBBBBBBBBB";
 const otherCard = "PAIPLUS-CCCCCCCCCC-DDDDDDDDDD";
 const secret = JSON.stringify({
@@ -105,6 +106,7 @@ async function mount(tool = "recharge", props = {}) {
     root.render(
       React.createElement(WudiV2Flow, {
         tool,
+        LegacyRedeem: Recharge,
         config: { mode: "mock", examples: [], recent: [] },
         ...props,
       }),
@@ -331,6 +333,34 @@ test("batch imports are local and each card requires its own validation and conf
     calls.map((c) => c.path),
     ["partner-link"],
   );
+});
+
+test("mixed batch selects the native flow per card and confirms each exactly once", async () => {
+  const original={provider:"legacy",attempt_id:"legacy-test-order",product:"gpt",plan:"Plus",state:"preview"};
+  handler=async(path,body)=>{
+    if(path==="partner-link")return body.code===card?original:baseResult;
+    if(path==="preflight")return {...original,state:"checked",email:"fixture@example.invalid",confirmation:"legacy-confirm"};
+    if(path==="redeem")return {...original,state:"completed",submitted:true};
+    if(path==="partner-check")return ready();
+    if(path==="partner-confirm")return {...baseResult,state:"succeeded",can_check:false};
+    assert.fail("Unexpected request: "+path);
+  };
+  await mount("batch",{onChange:()=>{}});
+  await fill("#wudi-batch",card+"\n"+otherCard);
+  await click(button("读取卡密"));
+  const select=async i=>click(document.querySelectorAll(".wudi-batch-rows button")[i]);
+  await select(0);await click(button("验证卡密"));
+  await fill("#session-input",secret);await click(button("核验账号"));
+  assert.equal(button("确认充值").disabled,true);
+  await click(document.querySelector(".check-label input"));await click(button("确认充值"));
+  assert.match(document.querySelector(".wudi-batch-rows").textContent,/已完成/);
+  await select(1);assert.equal(document.querySelector("#wudi-card").value,otherCard);
+  await click(button("验证卡密"));await preflight();
+  await click(document.querySelector(".wudi-preflight input[type=checkbox]"));await click(button("确认兑换"));
+  assert.deepEqual(calls.map(c=>c.path),["partner-link","preflight","redeem","partner-link","partner-check","partner-confirm"]);
+  assert.equal(calls[1].body.attempt_id,original.attempt_id);
+  assert.equal(calls[4].body.code,otherCard);
+  assert.equal(document.querySelectorAll(".wudi-batch-rows button")[1].textContent.includes("已完成"),true);
 });
 
 test("duplicate batch cards are rejected before any network request", async () => {

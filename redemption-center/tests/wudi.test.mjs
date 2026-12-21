@@ -12,7 +12,7 @@ import { parseLinkRows, mergeLinkResult } from '../src/link-flow.js';
 const key='wpk_test_partner_key_not_a_real_credential',device='device-wudi-test-abcdefghijklmnopqrst',other='device-wudi-other-abcdefghijklmnopqr';
 const link='https://wudi.cdk.bar/#partner=private_test_token_123456',source='WUDI-PRIVATE-TEST-CARD';
 const created=request=>({ok:true,id:'intent-test-001',client_request_id:request.client_request_id,status:'awaiting_customer',redeem_url:link,expires_at:'2099-11-15T12:00:00Z'});
-function fixture(t) {
+function fixture(t,provider='wudi') {
   const store=new Store(':memory:'),crypt=vault(randomBytes(32).toString('base64')),legacy=new MockPartner(store),calls=[];
   const controls={state:'awaiting_customer',reenabled:false,failCreate:false,failQuery:false,error:null,delay:null};
   const partner=new WudiPartner({key,fetchImpl:async(url,options)=>{
@@ -23,7 +23,7 @@ function fixture(t) {
     return Response.json({ok:true,id:body.id,status:controls.state,card_reenabled:controls.reenabled,...(controls.error?{preflight_error_code:controls.error,preflight_message:source+key}:{}),session:source,code:source});
   }});
   const service=new RedemptionService({store,vault:crypt,partner:legacy,linkPartner:partner,publicOrigin:'https://redeem.example.com',mock:true});
-  legacy.seed(source,'success','gpt');const card=service.issue([{reference:'wudi-order-1',source_code:source,label:'ChatGPT Plus'}])[0];
+  legacy.seed(source,'success','gpt');const card=service.issue([{reference:'wudi-order-1',source_code:source,label:'ChatGPT Plus',provider}])[0];
   t.after(()=>store.close());
   const due=()=>store.run('UPDATE partner_redemptions SET next_poll=0');
   return {store,crypt,legacy,partner,service,card,calls,controls,due};
@@ -101,10 +101,10 @@ test('new protocol never certifies unused or permits refund destruction; externa
   await f.service.links.prepare(f.card.code,device);assert.throws(()=>f.service.disable(f.card.id,true));assert.throws(()=>f.service.releaseCheck(f.card.id));
 });
 test('revoked cards and previously submitted legacy cards cannot create new external links',async t=>{
-  const f=fixture(t);f.store.run("UPDATE cards SET status='revoked'");await assert.rejects(f.service.links.prepare(f.card.code,device),e=>e.code==='CARD_REVOKED');assert.equal(f.calls.length,0);
-  f.store.run("UPDATE cards SET status='ready'");const links=f.service.links;f.service.links=null;
+  const f=fixture(t,'legacy');f.store.run("UPDATE cards SET status='revoked'");await assert.rejects(f.service.links.prepare(f.card.code,device),e=>e.code==='CARD_REVOKED');assert.equal(f.calls.length,0);
+  f.store.run("UPDATE cards SET status='ready'");
   const first=await f.service.preview(f.card.code,device),checked=await f.service.preflight(first.attempt_id,JSON.stringify({demo:true,email:'test@example.com'}),device);
-  await f.service.redeem(checked.attempt_id,checked.confirmation,true,device);f.service.links=links;
+  await f.service.redeem(checked.attempt_id,checked.confirmation,true,device);
   await assert.rejects(f.service.links.prepare(f.card.code,device),e=>e.code==='LEGACY_RECORD');assert.equal(f.calls.length,0);
   const historical=await f.service.recover(f.card.code,device);assert.ok(historical.attempt_id);assert.equal(historical.provider,undefined);
 });

@@ -1,3 +1,5 @@
+import { stockSkuCodes, checkStock, issueStock, deliverStock } from './mapped-stock.mjs';
+import { checkoutView, cdkCheckout } from './cdk-checkout.mjs';
 import { createServer } from 'node:http';
 import { readFile, stat, realpath } from 'node:fs/promises';
 import { resolve, extname, sep } from 'node:path';
@@ -55,9 +57,13 @@ export function makeServer({service,config,staticDir}) {
       if(!/^device-[A-Za-z0-9_-]{32}$/.test(device||'')){device='device-'+id();res.setHeader('Set-Cookie',cookie('pai_device',device,31536000));}
       const deviceKey=service.vault.hash('device',device);
       if(req.method==='GET' && path==='/api/session') {
-        send(200,{ok:true,data:{mode:config.mode,provider:service.links?'wudi':'legacy',partner_protocol:service.links?.partner.protocol||1,brand:'π星卡社',prefix:'PAIPLUS',admin:adminValid(jar.pai_admin),recent:service.recent(device),examples:config.mode==='mock'?config.examples:[]}});return;
+        send(200,{ok:true,data:{mode:config.mode,provider:service.routing.mixed?'mixed':service.links?'wudi':'legacy',partner_protocol:service.routing.mixed?2:service.links?.partner.protocol||1,brand:'π星卡社',prefix:'PAIPLUS',admin:adminValid(jar.pai_admin),recent:service.recent(device),examples:config.mode==='mock'?config.examples:[]}});return;
       }
       if(req.method!=='POST')throw new Problem('METHOD','Method not allowed',405);
+      if(path==='/api/integration/stock-deliver') {
+        if(!config.integrationToken || !equal(req.headers.authorization,`Bearer ${config.integrationToken}`))throw new Problem('UNAUTHORIZED','Unauthorized',401);
+        send(200,{ok:true,data:deliverStock(service,await body(req))});return;
+      }
       if(path==='/api/integration/deliver') {
         if(!equal(req.headers.authorization,`Bearer ${config.integrationToken}`))throw new Problem('UNAUTHORIZED','Unauthorized',401);
         send(200,{ok:true,data:service.deliver(await body(req))});return;
@@ -66,11 +72,16 @@ export function makeServer({service,config,staticDir}) {
         if(!config.managementToken || !equal(req.headers.authorization,`Bearer ${config.managementToken}`))throw new Problem('UNAUTHORIZED','Unauthorized',401);
         const input=await body(req),actor=input.actor;
         if(!/^shop-admin:[1-9]\d{0,15}$/.test(actor||''))throw new Problem('ACTOR_REQUIRED','缺少管理员身份。',400);
-        limit(`management:${actor}`,120);
+        const stockOperation = path === '/api/management/stock-check' || path === '/api/management/stock-issue';
+        limit(stockOperation ? `management:${actor}:${path}` : `management:${actor}`,120);
         let data;
-        if(path==='/api/management/cards')data=service.management.list(input);
+        if(path==='/api/management/stock-targets')data={sku_codes:stockSkuCodes};
+        else if(path==='/api/management/stock-check')data=await checkStock(service,input,actor);
+        else if(path==='/api/management/stock-issue')data=issueStock(service,input,actor);
+        else if(path==='/api/management/cards')data=service.management.list(input);
         else if(path==='/api/management/detail')data=service.management.detail(input.card_id,actor);
         else if(path==='/api/management/check')data=await service.management.refresh(input.card_id,actor);
+        else if(path==='/api/management/manual-status')data=service.management.manual.apply(input,actor);
         else if(path==='/api/management/revoke')data=await service.management.revoke(input,actor);
         else throw new Problem('NOT_FOUND','接口不存在。',404);
         send(200,{ok:true,data});return;
@@ -93,7 +104,11 @@ export function makeServer({service,config,staticDir}) {
         let data;
         if(path==='/api/admin/logout'){res.setHeader('Set-Cookie',cookie('pai_admin','',0));data={ok:true};}
         else if(path==='/api/admin/cards')data={cards:service.listCards(input.query),attempts:service.store.all('SELECT * FROM attempts ORDER BY created_at DESC LIMIT 100').map(a=>service.view(a,false))};
-        else if(path==='/api/admin/import'){limit(`import:${deviceKey}`,5);data={cards:service.issue(input.rows)};}
+        else if(path==='/api/admin/import') {
+          limit(`import:${deviceKey}`,5);
+          if(service.routing.mixed && Array.isArray(input.rows) && input.rows.some(row=>!['legacy','wudi'].includes(row?.provider)))throw new Problem('IMPORT_INVALID','请为每张导入卡密指定上游兑换站。');
+          data={cards:service.issue(input.rows)};
+        }
         else if(path==='/api/admin/reveal')data=service.reveal(input.card_id);
         else if(path==='/api/admin/release-check')data=service.releaseCheck(input.card_id);
         else if(path==='/api/admin/disable'){if(typeof input.disabled!=='boolean')throw new Problem('INVALID_ACTION','请选择停用或启用。');data=service.disable(input.card_id,input.disabled);}
@@ -114,7 +129,14 @@ export function makeServer({service,config,staticDir}) {
       release=abuse.acquire(ip);
       let data;
       const v2Actions={'partner-check':'check','partner-check-status':'checkStatus','partner-confirm':'confirm','partner-orders':'orders','subscription-query':'querySubscription','subscription-status':'subscriptionStatus'};
-      if(Object.hasOwn(v2Actions,action)) {
+      if(action==='partner-orders' && service.routing.mixed){
+        data=await service.orders(input,device);
+        data.orders=data.orders.map(checkoutView);
+      }
+      else if(action==='partner-link' && service.routing.mixed)data=checkoutView(await service.preview(input.code,device));
+      else if(service.routing.mixed && ['partner-check','partner-confirm','partner-check-status'].includes(action) &&
+              service.card(input.code).source_provider==='legacy')data=await cdkCheckout(service,action,input,device);
+      else if(Object.hasOwn(v2Actions,action)) {
         if(service.links?.partner.protocol!==2)throw new Problem('NOT_FOUND','接口未启用。',404);
         data=await service.links[v2Actions[action]](input,device);
       }
@@ -134,7 +156,7 @@ export function makeServer({service,config,staticDir}) {
       else if(path==='/api/redeem') {limit(`redeem:${deviceKey}`,120);data=await service.redeem(input.attempt_id,input.confirmation,input.confirmed,device);}
       else if(path==='/api/result')data=await service.result(input.attempt_id,device);
       else if(path==='/api/results')data={results:service.results(input.codes,device)};
-      else if(path==='/api/result-by-code')data=await service.recover(input.code,device);
+      else if(path==='/api/result-by-code')data=checkoutView(await service.recover(input.code,device));
       else if(path==='/api/lookup-batch'){limit(`lookup:${deviceKey}`,200,Array.isArray(input.codes)?input.codes.length:1);data={results:await service.lookup(input.codes,device)};}
       else if(path==='/api/lookup'){limit(`lookup:${deviceKey}`,200);data=(await service.lookup([input.code],device))[0];}
       else if(path==='/api/billing')data=await service.billing(input,device);

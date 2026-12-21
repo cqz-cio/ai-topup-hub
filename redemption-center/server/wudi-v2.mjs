@@ -1,5 +1,5 @@
 import { Problem } from './security.mjs';
-import { WudiPartner, linkStates } from './wudi.mjs';
+import { WudiPartner, linkStates, reasonMessages } from './wudi.mjs';
 
 const operations=new Set(['preview','account-check','account-check/status','redeem','status','lookup','orders','subscriptions/query','subscriptions/status']);
 const identifier=/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$/;
@@ -35,13 +35,52 @@ function order(v) {
   if(v.email)result.email=text(v.email,254);
   return result;
 }
-function preflight(v) {
-  if(!['queued','running','ready','failed'].includes(v.status))throw new Problem('UPSTREAM_RESPONSE','账号预检响应异常，请重新预检。',502);
-  return {id:validID(v.id),status:v.status,code:errorCode(v.code),message:text(v.message),expiresAt:date(v.expiresAt),currentPlan:text(v.currentPlan,120),subscription:subscription(v.subscription)};
+// A preflight handle is opaque. Keep its original JSON type and spelling on both
+// status and redeem. Order and subscription IDs still use the stricter validID.
+class CheckResponseError extends Problem {
+  constructor(reason) {
+    super('UPSTREAM_RESPONSE','账号预检响应异常，请重新预检。',502);
+    this.reason=reason;
+  }
+}
+function checkID(value) {
+  if(Number.isSafeInteger(value)&&value>0)return value;
+  if(typeof value==='string'&&/^[A-Za-z0-9_-][A-Za-z0-9_.:-]{0,255}$/.test(value)&&/[A-Za-z0-9]/.test(value))return value;
+  throw new CheckResponseError(value==null||value===''?'missing_id':'invalid_id');
+}
+const checkStates=new Set(['queued','running','ready','failed']);
+const checkFields=['id','preflight_id','preflightId'];
+const failureCodes=new Set([...Object.keys(reasonMessages),'UPSTREAM_RESPONSE','RATE_LIMITED','PARTNER_UNAUTHORIZED','SERVICE_UNAVAILABLE']);
+function preflight(v,expected) {
+  if(!checkStates.has(v.status))throw new CheckResponseError('invalid_status');
+  const ids=checkFields.filter(k=>Object.hasOwn(v,k)).map(k=>v[k]);
+  if(ids.some(value=>value!==ids[0]))throw new CheckResponseError('conflicting_ids');
+  // A rejected check may have no handle. It must carry the failure reason to
+  // finishCheck, which clears the session and never issues a confirmation.
+  const absent=ids[0]==null||ids[0]==='';
+  const id=v.status==='failed'&&absent?null:checkID(ids[0]);
+  if(expected!==undefined&&id!==null&&expected!==id)throw new CheckResponseError('mismatched_id');
+  const code=errorCode(v.code);
+  if(v.status==='ready'&&failureCodes.has(code))throw new CheckResponseError('conflicting_status');
+  if(id===null)return {id,status:'failed',code,message:text(v.message),expiresAt:null,currentPlan:null,subscription:null};
+  return {id,status:v.status,code,message:text(v.message),expiresAt:date(v.expiresAt),currentPlan:text(v.currentPlan,120),subscription:subscription(v.subscription)};
+}
+
+// Only known categories leave the adapter. No IDs, upstream text, customer
+// data, card details or raw errors are written to the service log.
+function checkDiagnostic(operation,http,reason,data) {
+  const field=checkFields.find(k=>data!=null&&Object.hasOwn(data,k));
+  const type=field?(data[field]===null?'null':typeof data[field]):'absent';
+  return {event:'wudi_preflight',operation,http,reason,idType:type,
+    status:checkStates.has(data?.status)?data.status:null,
+    code:failureCodes.has(data?.code)?data.code:null};
 }
 
 export class WudiV2 extends WudiPartner {
-  constructor(options) {super(options);this.protocol=2;this.windows=new Map();this.checksInFlight=0;}
+  constructor(options) {
+    super(options);this.protocol=2;this.windows=new Map();this.checksInFlight=0;
+    this.onPreflightIssue=options.onPreflightIssue??(event=>console.warn(JSON.stringify(event)));
+  }
   reserve(operation) {
     const now=Date.now(),limits=[['all',110]];
     if(operation==='account-check')limits.push(['checks',4]);
@@ -57,22 +96,35 @@ export class WudiV2 extends WudiPartner {
     const encoded=JSON.stringify(body);
     if(Buffer.byteLength(encoded)>(['preview','lookup','orders','status'].includes(operation)?4096:192*1024))throw new Problem('BODY_LIMIT','请求内容超出接口限制。',413);
     this.reserve(operation);if(operation==='account-check')this.checksInFlight++;
+    const checking=operation==='account-check'||operation==='account-check/status';
+    let http=null,data,stage='transport';
     try {
       const response=await this.fetchImpl(`https://wudi.cdk.bar/api/partner/v1/${operation}`,{method:'POST',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(this.timeout),headers:{Authorization:`Bearer ${this.key}`,'Content-Type':'application/json'},body:encoded});
-      let raw=await response.text();if(raw.length>1048576)throw new Error('Response too large');
+      http=response.status;
+      let raw=await response.text();if(raw.length>1048576){stage='oversize';throw new Error('Response too large');}
       // Messages are plain text, but must never echo credentials supplied in this request.
       const secrets=[this.key,body.code];
       const collect=o=>{if(o&&typeof o==='object')for(const [k,v] of Object.entries(o)){if(/token|secret|password|cookie/i.test(k)&&typeof v==='string')secrets.push(v);else if(typeof v==='object')collect(v);}};collect(body.session);
       for(const value of secrets.filter(v=>typeof v==='string'&&v.length>=8))raw=raw.split(JSON.stringify(value).slice(1,-1)).join('[已隐藏]');
-      const data=JSON.parse(raw);
-      if(!response.ok||data?.ok!==true)throw new Problem(errorCode(data?.code)||'SERVICE_UNAVAILABLE',text(data?.message)||'兑换服务暂不可用，请稍后查询原记录。',response.status===429?429:response.status>=500?502:400);
+      stage='invalid_json';
+      data=JSON.parse(raw);
+      stage='provider_error';
+      if(!response.ok||data?.ok!==true){
+        if(checking&&http>=500&&data?.code==='UPSTREAM_RESPONSE')
+          throw new Problem('ACCOUNT_CHECK_UNAVAILABLE',reasonMessages.ACCOUNT_CHECK_UNAVAILABLE,502);
+        throw new Problem(errorCode(data?.code)||'SERVICE_UNAVAILABLE',text(data?.message)||'兑换服务暂不可用，请稍后查询原记录。',response.status===429?429:response.status>=500?502:400);
+      }
+      if(checking){
+        const result=preflight(data,body.preflight_id);
+        if(result.id===null)this.onPreflightIssue(checkDiagnostic(operation,http,'failed_without_id',data));
+        return result;
+      }
       if(['preview','redeem','status'].includes(operation)) {
         const result=order(data);
         if(operation==='preview'&&(result.client_request_id!==body.client_request_id||!result.expires_at||!result.card))throw new Error('Preview mismatch');
         if(body.id&&result.id!==body.id)throw new Error('Order mismatch');
         return result;
       }
-      if(operation==='account-check'||operation==='account-check/status'){const result=preflight(data);if(body.preflight_id&&result.id!==body.preflight_id)throw new Error('Preflight mismatch');return result;}
       if(operation==='lookup'){
         if(!Object.hasOwn(data,'order') || (data.order!==null && (typeof data.order!=='object'||Array.isArray(data.order))))throw new Error('Invalid lookup response');
         return {order:data.order===null?null:order(data.order)};
@@ -81,7 +133,11 @@ export class WudiV2 extends WudiPartner {
       if(!['queued','running','success','failed'].includes(data.status))throw new Error('Invalid subscription query');
       if(operation==='subscriptions/status'&&data.id!==undefined&&data.id!==body.id)throw new Error('Subscription query mismatch');
       return {id:validID(data.id||body.id),status:data.status,message:text(data.message),code:errorCode(data.code),result:subscription(data.result)};
-    } catch(error) {if(error instanceof Problem)throw error;throw new Problem('SERVICE_UNAVAILABLE','请求中断，请继续查询原订单，勿重复兑换。',502);}
+    } catch(error) {
+      if(checking)this.onPreflightIssue(checkDiagnostic(operation,http,error instanceof CheckResponseError?error.reason:stage,data));
+      if(error instanceof Problem)throw error;
+      throw new Problem('SERVICE_UNAVAILABLE','请求中断，请继续查询原订单，勿重复兑换。',502);
+    }
     finally {if(operation==='account-check')this.checksInFlight--;}
   }
   create(code,requestID) {
@@ -89,12 +145,12 @@ export class WudiV2 extends WudiPartner {
     return this.request('preview',{code,client_request_id:requestID}).then(result=>({...result,protocol:2}));
   }
   accountCheck(id,code,session) {return this.request('account-check',{id:validID(id),code,session:sessionObject(session)});}
-  accountStatus(id,preflightID) {return this.request('account-check/status',{id:validID(id),preflight_id:validID(preflightID)});}
-  redeem(id,code,session,preflightID) {return this.request('redeem',{id:validID(id),code,session:sessionObject(session),preflight_id:validID(preflightID),confirmed:true});}
+  accountStatus(id,preflightID) {return this.request('account-check/status',{id:validID(id),preflight_id:checkID(preflightID)});}
+  redeem(id,code,session,preflightID) {return this.request('redeem',{id:validID(id),code,session:sessionObject(session),preflight_id:checkID(preflightID),confirmed:true});}
   lookup(code) {return this.request('lookup',{code});}
   // Main-site result lookup is card-scoped, unlike the partner's own orders.
   // It requires the site's Origin header but no partner key or customer Session.
-  async cardStatus(code) {
+  async cardStatus(code,{includeStockPlan=false}={}) {
     if(typeof code!=='string'||!/^[A-Za-z0-9_-]{8,128}$/.test(code))throw new Problem('INVALID_REQUEST','原卡密格式不正确。');
     this.reserve('card-status');
     try {
@@ -109,6 +165,9 @@ export class WudiV2 extends WudiPartner {
       if(c.status==='unused'&&r?.status==='succeeded')throw new Error('Conflicting card and redemption states');
       // Store status evidence only; discard the returned email, order ID and text.
       return {scope:'card',source:'wudi_main',status:c.status,used:c.status==='used'?true:c.status==='unused'?false:null,can_resubmit:false,
+        ...(includeStockPlan?{stock_plan:{product:c.product,plan:c.plan||c.plan_name,payment_country:c.payment_country||c.region,
+          plan_flow:c.plan_flow,duration_months:c.duration_months,require_plus_promo:c.require_plus_promo},
+          stock_plan_name:c.plan_name}:{}),
         redemption_status:r?.status||null,redemption_updated_at:date(r?.updatedAt),used_at:c.status==='used'?date(r?.updatedAt):null,
         message:'已查询上游卡密状态，包含在 wudi.cdk.bar 主站直接兑换的结果；退款前仍需人工核对。'};
     } catch(error) {if(error instanceof Problem)throw error;throw new Problem('CHECK_UNAVAILABLE','上游卡密状态响应无法确认，保留原状态，请稍后再查。',502);}

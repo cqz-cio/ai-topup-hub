@@ -2,6 +2,10 @@
 // SHA256: a5a243964836d961a368c4590f654e22259740c4ca6289b77ed62657a587d74e
 // Original Git/source file names were unavailable; see docs/wudi-source-recovery.md.
 import React from "react";
+import {StepNotice, useStageNotices} from "./StepNotice.jsx";
+import {inputFormatError, requestFailure, responseFeedback} from "./feedback.js";
+import {useRedemptionSteps} from "./useRedemptionSteps.js";
+import SessionGuide from "./SessionGuide.jsx";
 import { CircleAlert, RotateCcw, Ticket, ShieldCheck } from "lucide-react";
 import { api, statusLabel, extractCard, formatDate } from "./api.js";
 import { parseLinkRows } from "./link-flow.js";
@@ -10,6 +14,11 @@ const isFinished = (f) =>
     [
       "succeeded",
       "completed",
+      "declined",
+      "failed_precharge",
+      "unverified",
+      "used",
+      "unused",
       "failed",
       "cancelled",
       "expired",
@@ -53,7 +62,7 @@ function useRequest() {
     {
       busy: busy,
       error: error,
-      run: async (operation, accept) => {
+      run: async (operation, accept, reject) => {
         const version = ++generation.current;
         setBusy(true);
         setError("");
@@ -61,9 +70,10 @@ function useRequest() {
           const response = await operation();
           mounted.current && version === generation.current && accept(response);
         } catch (error) {
-          mounted.current &&
-            version === generation.current &&
-            setError(error.message);
+          if (mounted.current && version === generation.current) {
+            if (reject) reject(error);
+            else setError(error.message);
+          }
         } finally {
           mounted.current && version === generation.current && setBusy(false);
         }
@@ -132,14 +142,14 @@ function SubscriptionDetails({ data: data }) {
     </section>
   ) : null;
 }
-function WudiResult({ result: result }) {
+function WudiResult({ result: result, scoped = false, hideMessage = false }) {
   return result ? (
     <section className="wudi-result" aria-live="polite">
       <div className="link-result-heading">
         <strong>{wudiStatusLabel(result.state)}</strong>
         <span>{result.code}</span>
       </div>
-      <p>{result.message || "请继续查询原兑换记录。"}</p>
+      {!hideMessage && <p>{result.message || "请继续查询原兑换记录。"}</p>}
       {result.card && (
         <dl>
           <dt>{"兑换套餐"}</dt>
@@ -168,9 +178,9 @@ function WudiResult({ result: result }) {
         {"　更新时间："}
         {formatDate(result.updated_at)}
       </p>
-      <WudiError>{result.query_error}</WudiError>
-      <WudiError>{result.preflight_message}</WudiError>
-      {result.error_code && (
+      {!scoped && <WudiError>{result.query_error}</WudiError>}
+      {!scoped && <WudiError>{result.preflight_message}</WudiError>}
+      {!scoped && result.error_code && (
         <p className="field-hint">
           {"原因："}
           {result.error_code}
@@ -195,181 +205,26 @@ function WudiRedeem({
   onChange = () => {},
   promo = false,
   initialCode = "",
+  LegacyRedeem,
   onResult = () => {},
 }) {
-  var pe, Ee, K;
-  const [code, setCode] = React.useState(initialCode),
-    [result, setResult] = React.useState(null),
-    [session, setSession] = React.useState(""),
-    [acknowledged, setAcknowledged] = React.useState(false),
-    [confirmed, setConfirmed] = React.useState(false),
-    [now, setNow] = React.useState(Date.now()),
-    activeCode = React.useRef(""),
-    request = useRequest(),
-    acceptResult = (W) => {
-      setResult(W);
-      onResult(W);
-    };
-  React.useEffect(() => {
-    const W = setInterval(() => setNow(Date.now()), 1e3);
-    return () => clearInterval(W);
-  }, []);
-  const reset = () => {
-    request.invalidate();
-    activeCode.current = "";
-    setResult(null);
-    setSession("");
-    setAcknowledged(false);
-    setConfirmed(false);
-  };
-  async function validateCard(W, oe = false) {
-    W == null || W.preventDefault();
-    let E;
-    try {
-      E = extractCard(code);
-    } catch (X) {
-      request.setError(X.message);
-      return;
-    }
-    setSession("");
-    setAcknowledged(false);
-    setConfirmed(false);
-    setResult(null);
-    activeCode.current = E;
-    await request.run(
-      () =>
-        api(oe ? "partner-retry" : "partner-link", {
-          code: E,
-          ...(oe
-            ? {
-                confirmed: true,
-              }
-            : {}),
-        }),
-      (X) => {
-        acceptResult(X);
-        onChange();
-      },
-    );
+  const request = useRequest();
+  const {code,setCode,result,session,acknowledged,setAcknowledged,confirmed,setConfirmed,
+    checkingAccount,canCheck,canConfirm,notices,reset,editSession,validateCard,checkAccount,confirmRedemption,refresh}
+    = useRedemptionSteps({initialCode,onChange,onResult,request,isFinished});
+  const cardField = React.useRef(null), sessionField = React.useRef(null);
+  const noteId = React.useId();
+  const scoped = result && result.protocol !== 1 && !result.redeem_url;
+  const preflight = result?.preflight;
+  const expired = preflight?.status === "ready" && !canConfirm && canCheck;
+  const sessionNotice = notices.session || (expired ? responseFeedback("checkStatus",result) : null);
+  const focusSession = () => sessionField.current?.focus();
+  const hideOrderMessage = scoped && (Boolean(notices.order || notices.card || notices.confirm) ||
+    !!result.query_error || !!result.error_code || result.state==="failed");
+  if(result?.provider==='legacy' && result.protocol!==2 && LegacyRedeem) {
+    return <LegacyRedeem key={result.attempt_id} config={{...config,recent:[]}} initialCode={code}
+      initialAttempt={result} onResult={onResult} onChange={onChange} onReset={()=>{reset();setCode('');}}/>;
   }
-  async function checkAccount(W) {
-    W.preventDefault();
-    const oe = {
-      code: activeCode.current,
-      attempt_id: result.attempt_id,
-      session: session,
-      acknowledged: acknowledged,
-    };
-    setConfirmed(false);
-    await request.run(
-      () => api("partner-check", oe),
-      (E) => {
-        setSession("");
-        acceptResult(E);
-      },
-    );
-  }
-  async function confirmRedemption() {
-    const W = {
-      code: activeCode.current,
-      attempt_id: result.attempt_id,
-      confirmation: result.confirmation,
-      confirmed: confirmed,
-    };
-    setSession("");
-    setConfirmed(false);
-    await request.run(
-      () => api("partner-confirm", W),
-      (oe) => {
-        acceptResult(oe);
-        onChange();
-      },
-    );
-  }
-  const refresh = () =>
-      request.run(
-        () =>
-          api("result-by-code", {
-            code: activeCode.current,
-          }),
-        (W) => acceptResult(W),
-      ),
-    checkingAccount = ["queued", "running"].includes(
-      (pe = result == null ? void 0 : result.preflight) == null
-        ? void 0
-        : pe.status,
-    );
-  React.useEffect(() => {
-    if (
-      !(result != null && result.attempt_id) ||
-      !activeCode.current ||
-      isFinished(result.state) ||
-      request.busy
-    )
-      return;
-    let W = false,
-      oe;
-    const E = request.generation.current,
-      X = activeCode.current,
-      ee = result.attempt_id,
-      ge = async () => {
-        try {
-          const be = await api(
-            checkingAccount ? "partner-check-status" : "result-by-code",
-            checkingAccount
-              ? {
-                  code: X,
-                  attempt_id: ee,
-                }
-              : {
-                  code: X,
-                },
-          );
-          !W &&
-            E === request.generation.current &&
-            (setResult((h) =>
-              checkingAccount
-                ? be
-                : {
-                    ...be,
-                    ...(be.can_check && h != null && h.preflight
-                      ? {
-                          preflight: h.preflight,
-                          confirmation: h.confirmation,
-                        }
-                      : {}),
-                  },
-            ),
-            request.setError(""));
-        } catch (be) {
-          !W &&
-            E === request.generation.current &&
-            request.setError(be.message);
-        }
-        W || (oe = setTimeout(ge, 4e3));
-      };
-    return (
-      (oe = setTimeout(ge, 4e3)),
-      () => {
-        W = true;
-        clearTimeout(oe);
-      }
-    );
-  }, [
-    result == null ? void 0 : result.attempt_id,
-    result == null ? void 0 : result.state,
-    (Ee = result == null ? void 0 : result.preflight) == null
-      ? void 0
-      : Ee.status,
-    request.busy,
-  ]);
-  const canConfirm =
-    ((K = result == null ? void 0 : result.preflight) == null
-      ? void 0
-      : K.status) === "ready" &&
-    result.confirmation &&
-    Date.parse(result.preflight.expiresAt) > now &&
-    result.can_check;
   return (
     <section className="form-panel glass wudi-flow">
       <div className="kicker">
@@ -390,7 +245,7 @@ function WudiRedeem({
               oe ===
               (canConfirm
                 ? 2
-                : result != null && result.can_check
+                : canCheck
                   ? 1
                   : result
                     ? 3
@@ -409,6 +264,9 @@ function WudiRedeem({
         <label htmlFor="wudi-card">{"本站卡密"}</label>
         <input
           id="wudi-card"
+          ref={cardField}
+          aria-invalid={inputFormatError(notices.card?.id) || undefined}
+          aria-describedby={notices.card ? noteId+"-card" : undefined}
           autoComplete="off"
           spellCheck={false}
           value={code}
@@ -422,6 +280,8 @@ function WudiRedeem({
         <button className="primary" disabled={request.busy || !code.trim()}>
           {request.busy ? "正在处理…" : "验证卡密"}
         </button>
+        <StepNotice id={noteId+"-card"} notice={notices.card} backLabel="回到卡密输入框"
+          onBack={notices.card?.input ? () => cardField.current?.focus() : undefined}/>
       </form>
       {(config == null ? void 0 : config.mode) === "mock" && (
         <select
@@ -441,28 +301,23 @@ function WudiRedeem({
           ))}
         </select>
       )}
-      <WudiError>{request.error}</WudiError>
-      <WudiResult result={result} />
-      {(result == null ? void 0 : result.can_check) && (
+      <WudiResult result={result} scoped={scoped} hideMessage={hideOrderMessage}/>
+      <StepNotice notice={notices.order}/>
+      {canCheck && (
         <form onSubmit={checkAccount} className="wudi-check">
+          <SessionGuide product="gpt" preflight />
           <label htmlFor="wudi-session">{"完整 Session JSON"}</label>
           <textarea
             id="wudi-session"
+            ref={sessionField}
+            aria-invalid={inputFormatError(sessionNotice?.id) || undefined}
+            aria-describedby={sessionNotice ? noteId+"-session" : undefined}
             autoComplete="off"
             spellCheck={false}
             value={session}
             disabled={request.busy || checkingAccount}
             placeholder="粘贴完整 Session JSON 对象"
-            onChange={(W) => {
-              request.invalidate();
-              setSession(W.target.value);
-              setConfirmed(false);
-              setResult((oe) => ({
-                ...oe,
-                preflight: null,
-                confirmation: null,
-              }));
-            }}
+            onChange={event => editSession(event.target.value)}
           />
           <p className="field-hint">
             {
@@ -491,27 +346,14 @@ function WudiRedeem({
           >
             {checkingAccount ? "账号预检中…" : "开始账号预检"}
           </button>
+          <StepNotice id={noteId+"-session"} notice={sessionNotice}
+            onBack={sessionNotice?.input ? focusSession : undefined}/>
         </form>
       )}
-      {(result == null ? void 0 : result.preflight) && (
+      {preflight && (preflight.status==="ready" || preflight.subscription) && (
         <section className="wudi-preflight" aria-live="polite">
-          <h3>
-            {result.preflight.status === "ready"
-              ? "账号预检通过"
-              : result.preflight.status === "failed"
-                ? "账号预检未通过"
-                : "账号预检中"}
-          </h3>
-          <p>{result.preflight.message}</p>
-          {result.preflight.code && (
-            <p className="field-hint">{result.preflight.code}</p>
-          )}
-          <SubscriptionDetails data={result.preflight.subscription} />
-          {result.preflight.status === "ready" && !canConfirm && (
-            <WudiError>
-              {"预检授权已失效，请重新粘贴 Session 并预检。"}
-            </WudiError>
-          )}
+          {preflight.status==="ready" && <h3>账号预检通过</h3>}
+          <SubscriptionDetails data={preflight.subscription}/>
           {canConfirm && (
             <>
               <p className="field-hint">
@@ -539,6 +381,8 @@ function WudiRedeem({
           )}
         </section>
       )}
+      <StepNotice notice={notices.confirm} backLabel="回到账号预检"
+        onBack={notices.confirm?.id==="confirmExpired" && canCheck ? focusSession : undefined}/>
       {result && (
         <div className="link-actions">
           <button
@@ -572,8 +416,11 @@ function WudiLookup({ orders = false }) {
   const [code, setCode] = React.useState(""),
     [results, setResults] = React.useState([]),
     [beforeId, setBeforeId] = React.useState(null),
+    [cardSummary, setCardSummary] = React.useState(null),
     request = useRequest(),
     activeCode = React.useRef("");
+  const {notices,show,clear} = useStageNotices();
+  const generation=request.generation.current;
   React.useEffect(() => {
     var q;
     if (
@@ -595,9 +442,9 @@ function WudiLookup({ orders = false }) {
           });
           !_ &&
             w === request.generation.current &&
-            (setResults([Y]), request.setError(""));
+            (setResults([Y]), clear("order"));
         } catch (Y) {
-          !_ && w === request.generation.current && request.setError(Y.message);
+          !_ && w === request.generation.current && show("order-poll",requestFailure("order",Y));
         }
         _ || (B = setTimeout(ne, 4e3));
       };
@@ -608,18 +455,19 @@ function WudiLookup({ orders = false }) {
         clearTimeout(B);
       }
     );
-  }, [orders, (N = results[0]) == null ? void 0 : N.state, request.busy]);
+  }, [orders, (N = results[0]) == null ? void 0 : N.state, request.busy,generation]);
   async function query(_, B = false) {
     _ == null || _.preventDefault();
     let w;
     try {
       w = B ? activeCode.current : extractCard(code);
     } catch (Q) {
-      request.setError(Q.message);
+      show("order-query",requestFailure("order",Q),true);
       return;
     }
+    if (w !== activeCode.current) {setResults([]);setBeforeId(null);setCardSummary(null);}
     activeCode.current = w;
-    B || (setResults([]), setBeforeId(null));
+    clear("order");
     await request.run(
       () =>
         api(orders ? "partner-orders" : "result-by-code", {
@@ -634,8 +482,9 @@ function WudiLookup({ orders = false }) {
         setResults((ne) =>
           B ? [...ne, ...Q.orders] : orders ? Q.orders : [Q],
         );
+        if(!B)setCardSummary(Q.card_status || null);
         setBeforeId(Q.next_before_id || null);
-      },
+      }, error => show("order-query",requestFailure("order",error),true),
     );
   }
   return (
@@ -653,6 +502,7 @@ function WudiLookup({ orders = false }) {
           disabled={request.busy}
           onChange={(_) => {
             request.invalidate();
+            clear("order");
             activeCode.current = "";
             setCode(_.target.value);
             setResults([]);
@@ -663,15 +513,24 @@ function WudiLookup({ orders = false }) {
           {request.busy ? "正在查询…" : "查询"}
         </button>
       </form>
-      <WudiError>{request.error}</WudiError>
-      {results.map((_, B) => (
-        <WudiResult result={_} key={B} />
-      ))}
-      {orders &&
+      <StepNotice notice={notices.order}/>
+      {results.map((row, index) => {
+        if (row.credit_pending && !row.attempt_id)return <StepNotice key={index} notice={responseFeedback("order",row)}/>;
+        if (row.protocol===1 || row.redeem_url) return <WudiResult result={row} key={index}/>;
+        const stateNotice=responseFeedback("order",row);
+        const hasIssue=Boolean(row.query_error || row.error_code || row.preflight_error_code ||
+          row.preflight_message || ["failed","expired","uncertain","manual_review","card_unavailable"].includes(row.state));
+        return <React.Fragment key={row.attempt_id||index}>
+          <WudiResult result={row} scoped hideMessage={hasIssue}/>
+          <StepNotice notice={stateNotice}/>
+        </React.Fragment>;
+      })}
+      {orders && cardSummary && !results.length && <StepNotice notice={responseFeedback("order",cardSummary)}/>}
+      {orders && !cardSummary &&
         activeCode.current &&
         !request.busy &&
         !results.length &&
-        !request.error && <p>{"该卡密暂无本代理的新协议兑换记录。"}</p>}
+        !notices.order && <p>{"该卡密暂无本代理的新协议兑换记录。"}</p>}
       {beforeId && (
         <button
           className="secondary"
@@ -908,4 +767,4 @@ function WudiV2Flow({ tool: tool, ...props }) {
   );
 }
 
-export { WudiV2Flow };
+export { WudiV2Flow, WudiRedeem, WudiLookup };

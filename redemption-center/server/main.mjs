@@ -21,27 +21,32 @@ export function start(env=process.env) {
   for(const key of ['REDEMPTION_ADMIN_TOKEN','REDEMPTION_INTEGRATION_TOKEN'])if((env[key]||'').length<32)throw new Error(`${key} must have at least 32 characters`);
   if(env.REDEMPTION_ADMIN_TOKEN===env.REDEMPTION_INTEGRATION_TOKEN)throw new Error('Use separate admin and integration credentials');
   if(env.REDEMPTION_MANAGEMENT_TOKEN && (env.REDEMPTION_MANAGEMENT_TOKEN.length<32 || [env.REDEMPTION_ADMIN_TOKEN,env.REDEMPTION_INTEGRATION_TOKEN].includes(env.REDEMPTION_MANAGEMENT_TOKEN)))throw new Error('Use a separate management credential with at least 32 characters');
+  const provider=env.REDEMPTION_PROVIDER||(mode==='mock'?'mixed':'legacy');
+  if(!['legacy','wudi','mixed'].includes(provider))throw new Error('Invalid REDEMPTION_PROVIDER');
+  const mixed=provider==='mixed';
+  if(mode==='live' && provider!=='wudi' && !env.CDK_PARTNER_PASSWORD?.trim())throw new Error('CDK_PARTNER_PASSWORD is required for cdk.bar');
+  if(mode==='live' && provider!=='legacy' && !env.WUDI_PARTNER_KEY?.trim())throw new Error('WUDI_PARTNER_KEY is required for Wudi');
   const store=new Store(env.REDEMPTION_DB||resolve('runtime/redemption.db'));
-  const provider=env.REDEMPTION_PROVIDER||'legacy';
-  if(!['legacy','wudi'].includes(provider))throw new Error('Invalid REDEMPTION_PROVIDER');
-  const partner=mode==='mock'?new MockPartner(store):env.CDK_PARTNER_PASSWORD?new Partner({password:env.CDK_PARTNER_PASSWORD}):{call:async()=>{throw new Error('Legacy provider unavailable');}};
-  if(mode==='live'&&provider==='legacy'&&!env.CDK_PARTNER_PASSWORD)throw new Error('CDK_PARTNER_PASSWORD is required in legacy mode');
-  const linkPartner=provider==='wudi'?(mode==='mock'?new MockWudiV2(store):new WudiV2({key:env.WUDI_PARTNER_KEY})):null;
-  const service=new RedemptionService({store,vault:vault(env.REDEMPTION_MASTER_KEY),partner,linkPartner,publicOrigin,mock:mode==='mock'});
+  const partner=mode==='mock'?new MockPartner(store):env.CDK_PARTNER_PASSWORD?new Partner({password:env.CDK_PARTNER_PASSWORD}):null;
+  const linkPartner=provider!=='legacy'?(mode==='mock'?new MockWudiV2(store):new WudiV2({key:env.WUDI_PARTNER_KEY})):null;
+  const prefixes=JSON.parse(env.REDEMPTION_CARD_PREFIXES||'{}');
+  const service=new RedemptionService({store,vault:vault(env.REDEMPTION_MASTER_KEY),partner,linkPartner,publicOrigin,mock:mode==='mock',mixed,prefixes});
   const config={mode,publicOrigin,trustProxy:env.REDEMPTION_TRUST_PROXY==='loopback',adminToken:env.REDEMPTION_ADMIN_TOKEN,integrationToken:env.REDEMPTION_INTEGRATION_TOKEN,managementToken:env.REDEMPTION_MANAGEMENT_TOKEN,examples:[]};
   const examples=group=>{
     const result=[];
     for(const [i,scenario,product,label] of [[1,'success','gpt','GPT 正常充值'],[2,'success','grok','Grok 无预检票据'],[3,'blocked','gpt','原订阅阻断'],[4,'uncertain','gpt','提交超时后恢复'],[5,'failed','gpt','终态失败'],[6,'success','claude','Claude 充值'],[7,'success','x','X 充值'],[8,'success','gpt','批量备用']]) {
       const source=group?`MOCKCARD-${group}-${i}`:`MOCKCARD-${String(i).padStart(10,'0')}-ABCDEFGHIJ`;
       partner.seed(source,scenario,product);
-      const card=service.issue([{reference:group?`mock:${group}:${i}`:`mock:${i}`,source_code:source,label}])[0];
+      const station=provider==='wudi' || (mixed && i%2===0)?'wudi':'legacy';
+      const card=service.issue([{reference:group?`mock:${group}:${i}`:`mock:${i}`,source_code:source,provider:station,label}])[0];
       result.push({code:card.code,label,session:JSON.stringify({demo:true,email:`demo${i}@example.com`})});
     }
     return result;
   };
   if(mode==='mock') {
-    config.examples=examples(store.get("SELECT value FROM meta WHERE key='mock_group'")?.value);
-    config.newExamples=()=>{const group=id();const cards=examples(group);store.run("INSERT OR REPLACE INTO meta(key,value) VALUES('mock_group',?)",group);return cards;};
+    const saved=store.get("SELECT value FROM meta WHERE key='mock_group'")?.value;
+    config.examples=examples(mixed?'dual-'+(saved||'initial'):provider==='wudi'?'wudi-'+(saved||'initial'):saved);
+    config.newExamples=()=>{const group=id();const cards=examples(mixed?'dual-'+group:group);store.run("INSERT OR REPLACE INTO meta(key,value) VALUES('mock_group',?)",group);return cards;};
   }
   const server=makeServer({service,config,staticDir:env.REDEMPTION_STATIC_DIR||resolve('dist/client')});
   server.requestTimeout=180000;server.headersTimeout=15000;
