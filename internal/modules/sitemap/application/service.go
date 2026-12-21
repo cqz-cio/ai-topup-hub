@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	reseller "github.com/dujiao-next/internal/modules/reseller/contract"
 	"github.com/dujiao-next/internal/modules/sitemap/contract"
 	"github.com/dujiao-next/internal/modules/sitemap/domain"
 	"github.com/dujiao-next/internal/platform/publiccontent"
@@ -153,6 +154,13 @@ func (s *Service) collectURLs(ctx context.Context, baseURL string) ([]domain.URL
 		{"/terms", "yearly", "0.2"},
 		{"/privacy", "yearly", "0.2"},
 	}
+	tenant, hasTenant := reseller.TenantFromContext(ctx)
+	mainStore := !hasTenant || (tenant.IsMain && !tenant.Unavailable)
+	selection := publiccontent.Pro100().Path
+	if mainStore {
+		// The guide remains useful when no region is available. No synthetic lastmod.
+		entries = append(entries, domain.URL{Location: baseURL + selection, ChangeFrequency: "daily", Priority: "0.8"})
+	}
 	for _, p := range staticPages {
 		entries = append(entries, domain.URL{
 			Location:     baseURL + p.Path,
@@ -215,7 +223,7 @@ func (s *Service) collectURLs(ctx context.Context, baseURL string) ([]domain.URL
 
 	// 3. 上架的商品（OnlyActive 已含分类启用过滤）
 	for _, p := range products {
-		if strings.TrimSpace(p.Slug) == "" {
+		if strings.TrimSpace(p.Slug) == "" || (mainStore && "/products/"+p.Slug == selection) {
 			continue
 		}
 		entries = append(entries, domain.URL{

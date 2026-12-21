@@ -63,5 +63,7 @@ test('permanent identities keep fixed links and filters on the migrated owner th
   targets['/categories/gpt-recharge'] = '/categories/operator-chosen-name'
   assert.equal(resolveRechargeGuide(targets).categorySlug, 'operator-chosen-name')
   assert.equal(resolveRechargeGuide({}).path, '')
-  assert.ok(!rechargeHtml(resolveRechargeGuide({})).includes('href="/products/'))
+  const unresolved = rechargeHtml(resolveRechargeGuide({}))
+  // The fixed selection guide stays public even with no product identities.
+  assert.deepEqual([...unresolved.matchAll(/href="(\/products\/[^"]+)"/g)].map(match => match[1]), ['/products/chatgpt-pro-100'])
 })

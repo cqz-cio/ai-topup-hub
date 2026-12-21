@@ -106,6 +106,9 @@ func (s *source) Site(ctx context.Context) (publicpage.Site, error) {
 }
 
 func (s *source) Product(ctx context.Context, slug string) (publicpage.Page, error) {
+	if isMainSite(ctx) && "/products/"+slug == publiccontent.Pro100().Path {
+		return s.pro100Selection(ctx)
+	}
 	p, err := s.products.ReadAnonymousProduct(ctx, slug)
 	if errors.Is(err, productcontract.ErrNotFound) || errors.Is(err, productcontract.ErrResellerProductNotListed) {
 		return publicpage.Page{}, publicpage.ErrNotFound
@@ -126,6 +129,9 @@ func (s *source) Product(ctx context.Context, slug string) (publicpage.Page, err
 	}
 	if isMainSite(ctx) {
 		guide := publiccontent.GPTRecharge().Resolve(publiccontent.CatalogLinks(ctx))
+		if p.FulfillmentType == "auto" && p.Category.Slug == guide.CategorySlug && publiccontent.IsPro100Title(page.Title) {
+			guide = guide.WithPro100Selection()
+		}
 		page.Content = guide.AppendRelated(guide.RewriteLinks(page.Content, publiccontent.CatalogLinks(ctx)), page.Kind, p.Slug, p.Category.Slug)
 		page.Content = publiccontent.DeliveryAndReturns().AppendLink(page.Content)
 		if cluster := publiccontent.RelatedProductCluster(p.Slug, p.SlugAliases); cluster.Key != "" {
@@ -212,6 +218,9 @@ func (s *source) Post(ctx context.Context, slug string) (publicpage.Page, error)
 	}
 	if isMainSite(ctx) {
 		guide := publiccontent.GPTRecharge().Resolve(publiccontent.CatalogLinks(ctx))
+		if page.Kind == "article" && p.Slug == publiccontent.Pro100().RelatedArticle {
+			guide = guide.WithPro100Selection()
+		}
 		page.Content = guide.AppendRelated(guide.RewriteLinks(page.Content, publiccontent.CatalogLinks(ctx)), page.Kind, p.Slug, "")
 		page.Editorial = isEditorial(p.Slug)
 	}
