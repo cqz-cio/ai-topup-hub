@@ -192,13 +192,6 @@
   :root #app.brand-scene .storefront:not(.storefront-products) .ocean-sort-trigger > svg:first-child { width: 14px; }
   :root #app.brand-scene .hero-guide { margin-top: 92px; }
 }
-.ocean-announcement .announcement-footer { position: relative; }
-.ocean-announcement .announcement-footer::before {
-  content: ''; position: absolute; pointer-events: none; left: 11px; right: 11px; height: 20px; top: -20px;
-  background: url('/media/ocean-20261023/add-cart-20261022.webp') center calc(100% + 24px) / 100% auto no-repeat;
-  opacity: .6;
-}
-.dark .ocean-announcement .announcement-footer::before { opacity: .25; }
 
 /* Older CMS announcements carry a 13px wrapper. Let the reading surface own type size. */
 .ocean-announcement .theme-prose > div,
