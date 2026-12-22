@@ -1,8 +1,11 @@
 // Explicit catalog identities keep similarly named subscriptions and SMS items unchanged.
 const creditPoints: Readonly<Record<string, number>> = {
+  'codex-150-ph': 150,
   'qzweb-73': 250,
   'qzweb-74': 500,
+  'codex-750-ph': 750,
   'qzweb-75': 1000,
+  'codex-1500-ph': 1500,
   'qzweb-76': 2500,
   'qzweb-77': 5000,
   'qzweb-78': 25000,
