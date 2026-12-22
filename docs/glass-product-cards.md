@@ -7,9 +7,15 @@
 - 样式入口：`frontend/user/src/components/commerce/StorefrontProductCard.vue`、`frontend/user/src/styles/commerce.css`。
 - 只在经典主站的 `.brand-scene` 内应用玻璃材质。分销站保留原图与原卡片；Vault 保留自身外观。
 - 16 张已有 GPT / Codex 矢量封面新增透明版本，放在 `frontend/user/public/catalog-products/glass-20261019/`。只移除底色、调整装饰与文字颜色，保留名称、倍率、地区和排版。
-- `frontend/user/src/utils/catalogGlass.ts` 只映射明确列出的本站封面。上传图、自定义图和其他商品原图不替换；透明版本加载失败时先回退原图。
+- `frontend/user/src/utils/catalogGlass.ts` 只映射明确列出的本站封面。手动上传图、自定义图和其他商品原图不替换；透明版本加载失败时先回退原图。
 - 经典主站商品详情的主图与缩略图也复用透明封面映射；图片选择和缓存继续使用原图片标识，透明资源加载失败回退原图。分销站、Vault 和未匹配的自定义图片保留原图。商品价格、库存、内容及选购入口仍来自现有数据与逻辑。
 - 深色模式使用深色玻璃和浅色封面文字；背景仍为不透明图像，仅降低亮度。缺少 `backdrop-filter` 的浏览器使用更实的底色保证内容可见。
+
+## 菲区 Codex 点数封面（2026-12-22）
+
+150、750、1,500 点沿用 250 点的透明模板，数字保留千位分隔符。三张 960 × 540 的 SVG 位于 `frontend/user/public/catalog-products/codex-glass-20261222/`。目录预加载、商品卡片和详情画廊共用同一映射，仅匹配已核对的三条带哈希的自动生成图片路径。更换原图后直接显示新图。正式站的 NEW 标记在点数卡顶部居中，避开左侧 CODEX 和右侧终端符号。
+
+新增点数档位时，在 `codexCredits.ts` 登记商品标识和点数，以沿用资格提示并避免重复的分类标签遮挡地区。核对透明封面和原图后更新 `catalogGlass.ts`，运行 `scripts/build_public_image_dimensions.py` 更新尺寸，并用 `frontend/user/tests/codexCredits.test.ts` 核验面额和封面。
 
 ## 本地验证
 

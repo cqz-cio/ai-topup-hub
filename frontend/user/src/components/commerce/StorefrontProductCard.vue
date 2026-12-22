@@ -146,6 +146,12 @@ function handleImageError() {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .9), inset 1px 0 0 rgba(255, 255, 255, .4), inset 0 -1px 0 rgba(255, 255, 255, .7), 0 12px 28px -18px rgba(13, 59, 62, .36);
 }
 .brand-scene .product-image-link { background: transparent; }
+/* The new-arrival badge fits between the CODEX wordmark and the terminal mark. */
+.brand-scene .catalog-card-credits .product-image-link :deep(.ice-fresh) {
+  top: 14%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
 .brand-scene .product-body h3 { font-size: 17px; line-height: 1.5; min-height: 3em; font-weight: 700; }
 .brand-scene .product-facts { font-size: 13px; line-height: 1.55; font-weight: 550; }
 .brand-scene .product-facts dt, .brand-scene .product-facts dd { color: var(--ui-text-primary); }
