@@ -45,16 +45,12 @@
                 :placeholder="t('auth.register.emailLocalPlaceholder')"
                 @blur="touchRegistrationEmail"
               />
-              <Select v-model="selectedEmailDomain" @update:model-value="touchRegistrationEmail">
-                <SelectTrigger class="h-11 w-full" :class="{ 'ring-2 ring-destructive/50': formValidation.hasError('email') }">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem v-for="domain in allowedEmailDomains" :key="domain" :value="domain">
-                    @{{ domain }}
-                  </SelectItem>
-                </SelectContent>
-              </Select>
+              <RegistrationEmailDomain
+                v-model="selectedEmailDomain"
+                :domains="allowedEmailDomains"
+                :invalid="formValidation.hasError('email')"
+                @update:model-value="touchRegistrationEmail"
+              />
             </div>
             <Input
               v-else
@@ -222,7 +218,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import RegistrationEmailDomain from '@/components/RegistrationEmailDomain.vue'
 import { useRegister } from '../../composables/useRegister'
 
 const { t } = useI18n()

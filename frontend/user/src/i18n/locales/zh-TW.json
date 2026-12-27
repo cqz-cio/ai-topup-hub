@@ -1299,6 +1299,8 @@
       "emailLabel": "信箱",
       "emailPlaceholder": "請輸入信箱",
       "emailLocalPlaceholder": "請輸入信箱前綴",
+      "emailDomainSearch": "搜尋信箱後綴",
+      "emailDomainNoMatch": "沒有符合的信箱後綴",
       "emailDomainSelectHint": "請選擇信箱後綴，系統會自動組成完整信箱",
       "passwordLabel": "密碼",
       "passwordPlaceholder": "設定登入密碼",

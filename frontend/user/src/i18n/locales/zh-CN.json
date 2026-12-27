@@ -1250,6 +1250,8 @@
       "emailLabel": "邮箱",
       "emailPlaceholder": "请输入邮箱",
       "emailLocalPlaceholder": "请输入邮箱前缀",
+      "emailDomainSearch": "搜索邮箱后缀",
+      "emailDomainNoMatch": "没有匹配的邮箱后缀",
       "emailDomainSelectHint": "请选择邮箱后缀，系统会自动组成完整邮箱",
       "passwordLabel": "密码",
       "passwordPlaceholder": "设置登录密码",

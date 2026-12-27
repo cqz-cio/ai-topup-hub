@@ -1299,6 +1299,8 @@
       "emailLabel": "Email",
       "emailPlaceholder": "Enter email",
       "emailLocalPlaceholder": "Enter email prefix",
+      "emailDomainSearch": "Search email domains",
+      "emailDomainNoMatch": "No matching email domains",
       "emailDomainSelectHint": "Choose an email domain; the full email address is composed automatically",
       "passwordLabel": "Password",
       "passwordPlaceholder": "Set login password",
