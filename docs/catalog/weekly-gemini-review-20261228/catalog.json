@@ -1,0 +1,63 @@
+{
+  "stage": "approved",
+  "publication_approved": true,
+  "locale": "zh-CN",
+  "captured_at": "2026-12-28T09:29:21+08:00",
+  "items": [
+    {
+      "kind": "posts",
+      "id": 19,
+      "slug": "chatgpt-weekly-report-tips",
+      "canonical": "https://www.qzweb.cloud/blog/chatgpt-weekly-report-tips",
+      "published_at": "2026-12-27T15:34:56.239462Z",
+      "fields": {
+        "title": {
+          "old_sha256": "5bd3fd52571584aca07603449c0adf39709d80ddefe2eee3316cc1285dbd9d0f",
+          "new_sha256": "c90a5b66edd352cd1738757d57387d79498fbad45221830897969c660917913b",
+          "before": "ChatGPT 使用技巧 | 5 条写周报的提示词，附示例",
+          "after": "ChatGPT 怎么写周报？5 条提示词、成稿示例和可复制模板"
+        },
+        "summary": {
+          "old_sha256": "915f956aecf45e65b5ae0833b3ec92363c3d521895f2efdbc82879cb4167b98f",
+          "new_sha256": "f92f43a3953095a3adbfb08b2c674076fde3541b7d7054d956024f54a137279a",
+          "before": "ChatGPT 使用技巧 · 周报实战。用一段客服工作记录，试试 5 条可以直接复制的提示词。跟着示例把完成和待办分开，核对 30% 的降幅，找出证据不足的结论，再把同一份材料写成给主管的短周报和给同事的交接消息。文末附下一周直接套用的提问模板。",
+          "after": "用 ChatGPT 写周报，从一段客服记录开始。附 5 条提示词、150 字以内的主管周报示例和可复制模板。跟着算一遍，看看为什么咨询少了 30%，还不能算作改版的功劳。"
+        },
+        "content": {
+          "old_sha256": "276f43e80e99a3c96f8425a1f03b649e039eb069ec0872784cc28313e4adf83b",
+          "new_sha256": "4b4a9b377a20918c05ab89789b31eb1c14bf4a5fc6f390038677034ebfa5740e",
+          "file": "chatgpt-weekly-report-tips.html"
+        }
+      }
+    },
+    {
+      "kind": "posts",
+      "id": 18,
+      "slug": "gemini-pro-renewal",
+      "canonical": "https://www.qzweb.cloud/blog/gemini-pro-renewal",
+      "published_at": "2026-12-27T15:34:55.239462Z",
+      "fields": {
+        "content": {
+          "old_sha256": "71780973474d3283d1d877d28c181f77a6e2fafd9ea2b85dba6ecda6c4ce4010",
+          "new_sha256": "fbac03d2c8bd653dc46034718ed82dce2545ea430de61f1fa6f492e50c32243c",
+          "file": "gemini-pro-renewal.html"
+        }
+      }
+    },
+    {
+      "kind": "products",
+      "id": 141,
+      "slug": "gemini-pro-cdk",
+      "canonical": "https://www.qzweb.cloud/products/gemini-pro-cdk",
+      "fields": {
+        "content": {
+          "old_sha256": "391a94706d296fdc8fab4e813d2f38b16a6e121f55eef9ed35a6209d1b0d15ff",
+          "new_sha256": "ccdc0a28af788fc0a297ab5a1a71316446737d51d75462d753f02a1f0ab13e3c",
+          "file": "gemini-pro-cdk.html"
+        }
+      }
+    }
+  ],
+  "approval_date": "2026-12-28",
+  "stylesheet": "frontend/user/src/styles/blogRelatedProducts.css"
+}

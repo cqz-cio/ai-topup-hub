@@ -50,3 +50,9 @@
     width: clamp(88px, 26vw, 116px);
   }
 }
+
+/* 仅用于周报两处页内定位。为商城 73–76px 固定导航留出空间。 */
+.blog-detail-page .theme-prose h3#report-example,
+.blog-detail-page .theme-prose h2#report-template {
+  scroll-margin-top: 96px;
+}
