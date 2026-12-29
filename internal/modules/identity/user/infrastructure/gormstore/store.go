@@ -70,11 +70,15 @@ func (r *Store) Update(user *userdomain.User) error {
 	if user == nil || user.ID == 0 {
 		return nil
 	}
-	return r.db.Model(&userdomain.User{}).
-		Where("id = ? AND deleted_at IS NULL", user.ID).
+	result := r.db.Model(&userdomain.User{}).
+		Where("id = ? AND deleted_at IS NULL AND token_version <= ?", user.ID, user.TokenVersion).
 		Select("*").
 		Omit("id", "deleted_at").
-		Updates(user).Error
+		Updates(user)
+	if result.Error == nil && result.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return result.Error
 }
 
 // IncrementTotalRecharged 原子累加用户累计充值金额。

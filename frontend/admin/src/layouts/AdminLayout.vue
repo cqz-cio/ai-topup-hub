@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, RouterView, RouterLink } from 'vue-router'
 import {
+  ShieldBan,
   LayoutDashboard,
   LogOut,
   ShoppingBag,
@@ -537,6 +538,12 @@ const navGroups = computed<NavGroup[]>(() => {
           label: t('admin.navItems.security'),
           to: '/security',
           icon: Lock,
+        },
+        {
+          label: t('ipBans.title'),
+          to: '/ip-bans',
+          icon: ShieldBan,
+          permission: 'GET:/admin/ip-bans',
         },
       ],
     },

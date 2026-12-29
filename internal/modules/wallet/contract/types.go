@@ -1,6 +1,7 @@
 package contract
 
 import (
+	"context"
 	"time"
 
 	"github.com/dujiao-next/internal/shared/money"
@@ -67,6 +68,8 @@ type CreditInput struct {
 }
 
 type OrderBalanceInput struct {
+	Actor            SpendActor
+	OrderNo          string
 	OrderID          uint
 	UserID           uint
 	TotalAmount      money.Amount
@@ -84,3 +87,41 @@ type OrderReleaseInput struct {
 	TransactionType  string
 	Remark           string
 }
+
+// SpendActor is supplied by an authenticated transport, never by the order body.
+type SpendActor struct {
+	UserID             uint
+	Session            string
+	MerchantCredential uint
+}
+type spendActorKey struct{}
+
+func WithSpendActor(ctx context.Context, actor SpendActor) context.Context {
+	return context.WithValue(ctx, spendActorKey{}, actor)
+}
+func SpendActorFrom(ctx context.Context) SpendActor {
+	if ctx == nil {
+		return SpendActor{}
+	}
+	actor, _ := ctx.Value(spendActorKey{}).(SpendActor)
+	return actor
+}
+
+type SpendScope struct {
+	UserID   uint   `json:"user"`
+	OrderID  uint   `json:"id"`
+	OrderNo  string `json:"order_no"`
+	Session  string `json:"session"`
+	Total    string `json:"total"`
+	Amount   string `json:"amount"`
+	Currency string `json:"currency"`
+}
+
+type SpendConfirmationRequired struct {
+	OrderNo  string `json:"order_no"`
+	Amount   string `json:"amount"`
+	Currency string `json:"currency"`
+	Ticket   string `json:"ticket"`
+}
+
+func (*SpendConfirmationRequired) Error() string { return "这笔订单需要确认余额付款" }

@@ -65,7 +65,7 @@ type UpdateCouponInput struct {
 // Create 创建优惠券
 func (s *AdminService) Create(input CreateCouponInput) (*coupondomain.Coupon, error) {
 	code := strings.TrimSpace(input.Code)
-	if code == "" {
+	if code == "" || coupondomain.Reserved(code) {
 		return nil, couponcontract.ErrInvalid
 	}
 	couponType := strings.ToLower(strings.TrimSpace(input.Type))
@@ -154,7 +154,7 @@ func (s *AdminService) Update(id uint, input UpdateCouponInput) (*coupondomain.C
 	}
 
 	code := strings.TrimSpace(input.Code)
-	if code == "" {
+	if code == "" || coupondomain.Reserved(code) || coupondomain.Reserved(existing.Code) {
 		return nil, couponcontract.ErrInvalid
 	}
 	couponType := strings.ToLower(strings.TrimSpace(input.Type))
@@ -241,6 +241,9 @@ func (s *AdminService) Delete(id uint) error {
 	}
 	if existing == nil {
 		return couponcontract.ErrNotFound
+	}
+	if coupondomain.Reserved(existing.Code) {
+		return couponcontract.ErrInvalid
 	}
 	if err := s.repo.Delete(id); err != nil {
 		return couponcontract.ErrDeleteFailed

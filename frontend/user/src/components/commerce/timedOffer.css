@@ -1,0 +1,59 @@
+/* Shared by the product grid and the purchase panel. */
+.sale-hot,.sale-clock,.sale-count,.sale-strip,.sale-saved,.sale-amounts {display:inline-flex;align-items:center;white-space:nowrap;font-family:"Microsoft YaHei UI","Microsoft YaHei",sans-serif}
+.sale-hot{flex:none;color:#fff;gap:5px;padding:0 10px 0 7px;height:27px;border-radius:8px;background:linear-gradient(115deg,#f44b28 0%,#e92b40 80%);border:1px solid #ffffffa3;box-shadow:0px 3px 9px #b41d2824,inset 0 1px 0 #ffffff28;font-size:12px;font-weight:700;line-height:1;letter-spacing:.01em}
+.sale-hot b{font:italic 800 13px Arial;letter-spacing:.015em}
+.sale-hot svg{width:15px;height:17px;margin-right:-2px}
+.catalog-card .sale-hot{position:absolute;top:9px;right:10px;z-index:2}
+.catalog-card.has-sale .product-facts{margin-bottom:14px}
+.sale-strip{grid-column:1/-1;justify-content:space-between;gap:5px;background:linear-gradient(105deg,#fff4e9f2,#fff4f4e8);color:#982d21;border:1px solid #fffafaed;border-radius:9px;height:34px;padding:0 9px;line-height:1.15;font-size:12px;font-weight:600;}
+.sale-clock{gap:5px}
+.sale-clock svg{width:15px;height:15px}
+.sale-count{gap:3px;margin-left:2px;font-family:Arial,sans-serif;font-variant-numeric:tabular-nums;font-weight:700;letter-spacing:.01em;font-size:13px;color:#aa2d22}
+.sale-count b{font-weight:700;padding:3px;min-width:22px;text-align:center;border-radius:4px;color:white;background:#bd3430}
+.sale-saved{color:#ab2b28;font-size:12px;font-weight:700}
+.catalog-card.has-sale .sale-strip {margin-top:auto;}
+.catalog-card.has-sale .product-price{align-items:baseline;margin-top:5px;gap:9px}
+.catalog-card.has-sale .product-price strong,.sale-detail .sale-amounts strong,.sale-mobile{color:#c51932!important;font-family:Arial,"Microsoft YaHei",sans-serif;font-weight:750;font-variant-numeric:tabular-nums}
+.catalog-card.has-sale .product-price strong{font-size:31px;letter-spacing:-.035em}
+.has-sale del,.sale-detail del{display:inline-block;font-family:Arial,"Microsoft YaHei",sans-serif;text-decoration:line-through;text-decoration-thickness:1.5px;color:#556165;font-size:15px;font-weight:500}
+.sale-detail .sale-strip{height:43px;padding:0 12px 0 7px;font-size:13px;border-radius:11px}
+.sale-detail .sale-clock{gap:7px}
+.sale-detail .sale-count{font-size:15px;}
+.sale-detail .sale-count b{min-width:25px;}
+.sale-detail .sale-amounts{gap:12px;align-items:baseline;margin-top:7px;flex-wrap:wrap;}
+.sale-detail .sale-amounts strong{font-size:33px;line-height:1.14;letter-spacing:-.035em}
+.sale-detail .sale-label{color:#1e3a39;font-weight:650;font-size:14px;display:flex;gap:10px;align-items:center}
+.sale-detail .sale-saved{font-size:12px;padding:2px 7px;border-radius:5px;background:#fff2eb;border:1px solid #fff6ee}
+.sale-mobile{font-size:18px!important}
+@media(max-width:599px){
+ .sale-detail .sale-strip{height:40px;font-size:12px;padding:0 7px 0 5px}
+ .sale-detail .sale-clock{gap:4px}
+ .sale-detail .sale-count{font-size:13px;}
+ .sale-detail .sale-count b{min-width:21px}
+ .sale-detail .sale-amounts{flex-direction:column;gap:3px;margin-top:4px;}
+ .sale-detail .sale-amounts strong{font-size:25px}
+ .sale-detail del{font-size:13px}
+ .sale-detail .sale-label{gap:4px;font-size:12px;flex-wrap:wrap}
+ .sale-detail .sale-saved{font-size:11px;padding:1px 4px}
+}
+@media(max-width:359px){
+ .sale-detail .sale-clock svg,.catalog-card .sale-clock svg{display:none}
+ .sale-detail .sale-count{gap:2px;font-size:12px}
+ .sale-detail .sale-count b{min-width:19px}
+ .sale-detail .sale-hot{padding:0 6px;gap:3px}
+ .sale-detail .sale-amounts{flex-direction:row;gap:8px}
+ .sale-detail .sale-clock{font-size:11px}
+ .sale-strip{padding:0 6px;}
+}
+.sale-strip{flex-wrap:wrap;height:auto;min-height:34px;padding-block:5px}
+.sale-count{min-width:max-content}
+.sale-strip.multi-day .sale-clock svg{display:none}
+.sale-strip.multi-day .sale-count{gap:2px}
+.sale-detail .sale-strip{height:auto;min-height:43px}
+.catalog-card.has-sale .sale-saved{margin-left:auto}
+.catalog-card.has-sale .product-price {flex-wrap:wrap}
+.catalog-card.has-sale .product-price strong {overflow-wrap:anywhere}
+@media (max-width:599px) {
+  .sale-detail .sale-strip{min-height:40px}
+  .sale-detail .sale-strip.multi-day{padding-block:5px}
+}

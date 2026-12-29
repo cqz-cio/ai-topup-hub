@@ -57,27 +57,11 @@ func TestNormalizeOrderRiskControlConfig_ClampValues(t *testing.T) {
 	}
 }
 
-func TestNormalizeOrderRiskControlConfig_IPValidation(t *testing.T) {
-	cfg := NormalizeOrderRiskControlConfig(OrderRiskControlConfig{
-		Common: OrderRiskCommonPolicy{
-			IPBlacklist: []string{
-				"1.2.3.4",         // valid IP
-				"10.0.0.0/8",      // valid CIDR
-				"invalid_ip",      // invalid - should be removed
-				"",                // empty - should be removed
-				"  192.168.1.1  ", // valid with whitespace
-				"999.999.999.999", // invalid IP
-				"abc/24",          // invalid CIDR
-			},
-		},
-	})
-	expected := []string{"1.2.3.4", "10.0.0.0/8", "192.168.1.1"}
-	if len(cfg.Common.IPBlacklist) != len(expected) {
-		t.Fatalf("expected %d IPs, got %d: %v", len(expected), len(cfg.Common.IPBlacklist), cfg.Common.IPBlacklist)
-	}
-	for i, ip := range expected {
-		if cfg.Common.IPBlacklist[i] != ip {
-			t.Fatalf("expected IP[%d]=%q, got %q", i, ip, cfg.Common.IPBlacklist[i])
+func TestOrderRiskNoLongerPersistsIPLists(t *testing.T) {
+	for _, raw := range []jsonmap.JSON{{"ip_blacklist": []string{"192.0.2.10"}}, {"guest": map[string]any{}, "common": map[string]any{"ip_blacklist": []string{"192.0.2.10"}}}} {
+		out := NormalizeOrderRiskControlConfigJSON(raw)
+		if out["common"] != nil || out["ip_blacklist"] != nil {
+			t.Fatalf("unexpected IP policy in order settings: %v", out)
 		}
 	}
 }
@@ -131,27 +115,5 @@ func TestDecodeOrderRiskControlConfig_PreservesLegacyDefaultsForSparseFlatPolicy
 	}
 	if cfg.Guest.RateLimit.WindowSeconds != 90 || cfg.Member.RateLimit.WindowSeconds != 90 {
 		t.Fatalf("explicit legacy rate fields must still migrate: guest=%+v member=%+v", cfg.Guest.RateLimit, cfg.Member.RateLimit)
-	}
-}
-
-func TestIsValidIPOrCIDR(t *testing.T) {
-	tests := []struct {
-		input string
-		valid bool
-	}{
-		{"1.2.3.4", true},
-		{"::1", true},
-		{"10.0.0.0/8", true},
-		{"192.168.0.0/16", true},
-		{"fe80::/10", true},
-		{"invalid", false},
-		{"999.999.999.999", false},
-		{"abc/24", false},
-		{"", false},
-	}
-	for _, tc := range tests {
-		if got := isValidIPOrCIDR(tc.input); got != tc.valid {
-			t.Errorf("isValidIPOrCIDR(%q) = %v, want %v", tc.input, got, tc.valid)
-		}
 	}
 }

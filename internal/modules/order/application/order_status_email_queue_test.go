@@ -4,15 +4,14 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/dujiao-next/internal/testkit/memorysettings"
-
-	orderqueueadapter "github.com/dujiao-next/internal/modules/order/infrastructure/queueadapter"
-	settingsapp "github.com/dujiao-next/internal/modules/settings/application"
-
 	"github.com/dujiao-next/internal/config"
 	"github.com/dujiao-next/internal/constants"
+	orderdomain "github.com/dujiao-next/internal/modules/order/domain"
+	orderqueueadapter "github.com/dujiao-next/internal/modules/order/infrastructure/queueadapter"
+	settingsapp "github.com/dujiao-next/internal/modules/settings/application"
 	"github.com/dujiao-next/internal/queue"
 	"github.com/dujiao-next/internal/shared/jsonmap"
+	"github.com/dujiao-next/internal/testkit/memorysettings"
 )
 
 type orderStatusEmailOrderRepoStub struct {
@@ -151,5 +150,28 @@ func TestEnqueueOrderStatusEmailTaskIfEligibleSkipWhenSMTPDisabled(t *testing.T)
 	}
 	if !skipped {
 		t.Fatalf("expected task skipped when smtp disabled")
+	}
+}
+
+func TestDeliveryNoticeCheckoutRecipient(t *testing.T) {
+	item := orderdomain.OrderItem{FulfillmentType: "manual", SKUSnapshotJSON: jsonmap.JSON{}, ManualFormSubmissionJSON: jsonmap.JSON{"订单邮箱": "other@example.org"}}
+	for _, address := range []string{"", "bad address", "someone <user@example.org>", "user@example.org\r\nCc: other@example.org", "telegram_7@login.local"} {
+		if snapshotDeliveryNotice(&item, address) == nil {
+			t.Fatalf("accepted invalid receiver")
+		}
+	}
+	if err := snapshotDeliveryNotice(&item, " original@example.org "); err != nil {
+		t.Fatal(err)
+	}
+	if item.ManualFormSubmissionJSON[orderdomain.DeliveryNoticeEmail] != "original@example.org" {
+		t.Fatal("form data overrode receiver")
+	}
+	order := orderdomain.Order{Items: []orderdomain.OrderItem{item}}
+	if !order.HasDeliveryNotice() {
+		t.Fatal("missing notice")
+	}
+	order.Items[0].FulfillmentType = "auto"
+	if order.HasDeliveryNotice() {
+		t.Fatal("enabled on auto")
 	}
 }

@@ -34,6 +34,10 @@ func (r *UserPriceStore) GetByUserProductSKU(userID, productID, skuID uint) (*me
 }
 
 func (r *UserPriceStore) ReplaceByUser(userID uint, prices []memberleveldomain.UserPrice) error {
+	return r.UpdatePricing(userID, memberlevelcontract.UserPricingUpdate{Prices: &prices})
+}
+
+func (r *UserPriceStore) UpdatePricing(userID uint, update memberlevelcontract.UserPricingUpdate) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
 		var count int64
 		if err := tx.Table("users").Where("id = ? AND deleted_at IS NULL", userID).Count(&count).Error; err != nil {
@@ -42,6 +46,21 @@ func (r *UserPriceStore) ReplaceByUser(userID uint, prices []memberleveldomain.U
 		if count != 1 {
 			return memberlevelcontract.ErrUserNotFound
 		}
+		if bp := update.AlipayFeeRateBP; bp != nil {
+			// Update only the pricing column. Ordinary account saves cannot overwrite it.
+			var value any = *bp
+			if *bp == memberleveldomain.DefaultAlipayFeeRateBP {
+				value = nil
+			}
+			if err := tx.Table("users").Where("id = ? AND deleted_at IS NULL", userID).
+				Update("alipay_fee_rate_bp", value).Error; err != nil {
+				return err
+			}
+		}
+		if update.Prices == nil {
+			return nil
+		}
+		prices := *update.Prices
 		checked := make(map[uint]bool)
 		for _, price := range prices {
 			if price.UserID != userID {

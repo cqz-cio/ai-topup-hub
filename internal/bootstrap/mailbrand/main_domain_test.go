@@ -18,7 +18,7 @@ func TestMainMailBrandUsesPublicDomainInsteadOfLegacyAddress(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if brand.SiteURL != "https://www.qzweb.cloud" || brand.SiteName != "π星卡社" {
+			if !brand.MainStore || brand.SiteURL != "https://www.qzweb.cloud" || brand.SiteName != "π星卡社" {
 				t.Fatalf("unexpected main-store email identity: %+v", brand)
 			}
 		})

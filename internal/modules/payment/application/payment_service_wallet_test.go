@@ -10,8 +10,11 @@ import (
 	"fmt"
 	xorpayadapter "github.com/dujiao-next/internal/modules/payment/infrastructure/gateway/adapters/xorpay"
 	pc "github.com/dujiao-next/internal/modules/procurement/contract"
+	spendstore "github.com/dujiao-next/internal/modules/wallet/spendauth/infrastructure/gormstore"
 	"net/url"
+	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -1697,6 +1700,7 @@ func TestXAlipayFeesAcrossCheckoutAndWallet(t *testing.T) {
 		method, balance, due, fee string
 	}{
 		{"X order", true, false, constants.PaymentChannelTypeAlipay, "", "100.00", "0.00"},
+		{"X with personal rate", true, false, constants.PaymentChannelTypeAlipay, "", "100.00", "0.00"},
 		{"X partial balance", true, false, constants.PaymentChannelTypeAlipay, "35.40", "64.60", "0.00"},
 		{"X recharge", true, true, constants.PaymentChannelTypeAlipay, "", "100.00", "0.00"},
 		{"ordinary order", false, false, constants.PaymentChannelTypeAlipay, "", "102.50", "2.50"},
@@ -1712,6 +1716,13 @@ func TestXAlipayFeesAcrossCheckoutAndWallet(t *testing.T) {
 			user := &userdomain.User{XPricing: tc.isX, Email: "payer@example.invalid", PasswordHash: "fixture", Status: constants.UserStatusActive}
 			if err := db.Create(user).Error; err != nil {
 				t.Fatal(err)
+			}
+			if tc.name == "X with personal rate" {
+				bp := 125
+				if err := db.Table("users").Where("id = ?", user.ID).Update("alipay_fee_rate_bp", bp).Error; err != nil {
+					t.Fatal(err)
+				}
+				user.AlipayFeeRateBP = &bp
 			}
 			amount := money.FromDecimal(decimal.NewFromInt(100))
 			channel := &paymentdomain.PaymentChannel{
@@ -1794,4 +1805,135 @@ func TestXAlipayDoesNotChangeMerchantCosts(t *testing.T) {
 	if waiveXAlipayFee(&ch, true, false) || !ch.FeeRate.Decimal.Equal(decimal.NewFromInt(2)) {
 		t.Fatal("merchant fee was changed")
 	}
+}
+
+type walletReceipt struct {
+	to, body string
+	calls    int
+}
+
+func (m *walletReceipt) SendCustomEmail(to, subject, body string) error {
+	m.to = to
+	m.body = body
+	m.calls++
+	return nil
+}
+func TestCustomerWalletConfirmationAndRetry(t *testing.T) {
+	svc, db := setupPaymentServiceWalletTest(t)
+	if err := db.AutoMigrate(&walletdomain.SpendConfirmation{}); err != nil {
+		t.Fatal(err)
+	}
+	const key = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+	repository := walletgormstore.New(db)
+	svc.walletSvc = walletapp.NewService(walletapp.Options{Repository: repository, Transactions: repository, ProtectOrderSpend: true, VerificationHMACKey: key})
+	now := time.Now()
+	buyer := userdomain.User{Email: "wallet@example.invalid", PasswordHash: "fixture", Status: "active", EmailVerifiedAt: &now}
+	if err := db.Create(&buyer).Error; err != nil {
+		t.Fatal(err)
+	}
+	amount := func(n int64) money.Amount { return money.FromDecimal(decimal.NewFromInt(n)) }
+	account := walletdomain.Account{UserID: buyer.ID, Balance: amount(120)}
+	if err := db.Create(&account).Error; err != nil {
+		t.Fatal(err)
+	}
+	order := orderdomain.Order{OrderNo: "TEST-WALLET-1", UserID: buyer.ID, Status: constants.OrderStatusPendingPayment, Currency: "CNY", TotalAmount: amount(50), OriginalAmount: amount(50), OnlinePaidAmount: amount(50)}
+	if err := db.Create(&order).Error; err != nil {
+		t.Fatal(err)
+	}
+	input := CreatePaymentInput{OrderID: order.ID, UseBalance: true}
+	assertWallet := func(want int64, entries int64) {
+		t.Helper()
+		var account walletdomain.Account
+		var n int64
+		if err := db.Where("user_id=?", buyer.ID).First(&account).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Model(&walletdomain.Transaction{}).Where("user_id=? AND type=?", buyer.ID, constants.WalletTxnTypeOrderPay).Count(&n).Error; err != nil {
+			t.Fatal(err)
+		}
+		if n != entries || !account.Balance.Decimal.Equal(decimal.NewFromInt(want)) {
+			t.Fatal("wallet or ledger changed unexpectedly", n, account.Balance)
+		}
+	}
+	if _, err := svc.CreatePayment(input); !errors.Is(err, walletcontract.ErrSpendSessionRequired) {
+		t.Fatalf("missing shopper identity: %v", err)
+	}
+	ctx := walletcontract.WithSpendActor(context.Background(), walletcontract.SpendActor{UserID: buyer.ID, Session: "fixture-session"})
+	input.Context = ctx
+	_, err := svc.CreatePayment(input)
+	var request *walletcontract.SpendConfirmationRequired
+	if !errors.As(err, &request) || request.Amount != "50.00" || request.OrderNo != order.OrderNo {
+		t.Fatalf("missing order-bound confirmation: %v", err)
+	}
+	assertWallet(120, 0)
+	// The challenge quotes the available share of a mixed payment.
+	if err := db.Model(&account).Update("balance", amount(17)).Error; err != nil {
+		t.Fatal(err)
+	}
+	_, mixedErr := svc.CreatePayment(input)
+	var mixed *walletcontract.SpendConfirmationRequired
+	if !errors.As(mixedErr, &mixed) || mixed.Amount != "17.00" {
+		t.Fatalf("mixed payment quote: %v", mixedErr)
+	}
+	assertWallet(17, 0)
+	if err := db.Model(&account).Update("balance", amount(120)).Error; err != nil {
+		t.Fatal(err)
+	}
+	mail := &walletReceipt{}
+	guard := spendstore.New(db, key, mail, nil)
+	other := walletcontract.WithSpendActor(ctx, walletcontract.SpendActor{UserID: buyer.ID, Session: "other"})
+	if _, err := guard.Start(other, request.Ticket); err == nil {
+		t.Fatal("different session accepted")
+	}
+	challenge, err := guard.Start(ctx, request.Ticket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := guard.Start(ctx, request.Ticket)
+	if err != nil || again.ID != challenge.ID || mail.calls != 1 {
+		t.Fatal("duplicate confirmation mail", err)
+	}
+	raw := regexp.MustCompile("验证码 ([0-9]{6})").FindStringSubmatch(mail.body)
+	if len(raw) != 2 || mail.to != buyer.Email || !strings.Contains(mail.body, request.OrderNo) || !strings.Contains(mail.body, "50.00 CNY") {
+		t.Fatal("mail did not identify debit")
+	}
+	var row walletdomain.SpendConfirmation
+	if err := db.First(&row, challenge.ID).Error; err != nil || !strings.HasPrefix(row.Code, "h1.") {
+		t.Fatal("missing sealed challenge", err)
+	}
+	if err := guard.Verify(other, request.Ticket, challenge.ID, raw[1]); err == nil {
+		t.Fatal("other session approved")
+	}
+	wrong := "000000"
+	if wrong == raw[1] {
+		wrong = "999999"
+	}
+	if err := guard.Verify(ctx, request.Ticket, challenge.ID, wrong); err == nil {
+		t.Fatal("wrong code approved")
+	}
+	assertWallet(120, 0)
+	if err := guard.Verify(ctx, request.Ticket, challenge.ID, raw[1]); err != nil {
+		t.Fatal(err)
+	}
+	if err := guard.Verify(ctx, request.Ticket, challenge.ID, raw[1]); err == nil {
+		t.Fatal("code reused")
+	}
+	if err := db.Model(&order).Update("total_amount", amount(51)).Error; err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc.CreatePayment(input)
+	if !errors.As(err, &request) || request.Amount != "51.00" {
+		t.Fatalf("changed order amount bypassed confirmation: %v", err)
+	}
+	if err := db.Model(&order).Update("total_amount", amount(50)).Error; err != nil {
+		t.Fatal(err)
+	}
+	paid, err := svc.CreatePayment(input)
+	if err != nil || !paid.OrderPaid {
+		t.Fatalf("confirmed payment failed: %v", err)
+	}
+	if _, err := svc.CreatePayment(input); err == nil {
+		t.Fatal("paid twice")
+	}
+	assertWallet(70, 1)
 }

@@ -1,0 +1,50 @@
+<!doctype html>
+<html{{if .Recovery}} lang="zh-CN"{{end}}>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>{{.Title}}</title>
+</head>
+<body style="margin:0;padding:0;background-color:#edf7fa;color:#203f49;font-family:Arial,'Microsoft YaHei','PingFang SC',sans-serif">
+  <div aria-hidden="true" style="display:none!important;max-height:0;overflow:hidden;opacity:0;mso-hide:all">{{.Snippet}}</div>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#edf7fa">
+    <tr><td align="center" style="padding:20px 8px">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#ffffff" style="width:100%;max-width:600px;table-layout:fixed;border:1px solid #cbe5ea;border-radius:12px;border-spacing:0">
+        <tr><td align="center" bgcolor="#d6f0f4" style="padding:23px 12px;border-radius:11px 11px 0 0;border-bottom:1px solid #bfdee5">
+          <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+            <tr>
+              <td width="48" height="48" align="center" valign="middle" bgcolor="#f7fdfe" style="border:1px solid #badde5;border-radius:13px">
+                <img src="https://www.qzweb.cloud/media/storefront-20261020/patrick-icon.png" width="42" height="42" alt="" style="display:block;width:42px;height:42px;border:0">
+              </td>
+              <td valign="middle" style="padding-left:12px;font-size:26px;line-height:34px;font-weight:bold;letter-spacing:1px;color:#123d4d">π星卡社</td>
+            </tr>
+          </table>
+        </td></tr>
+        <tr><td style="padding:24px 22px 14px;overflow-wrap:anywhere;word-wrap:break-word;word-break:break-word">
+          <h1 style="margin:0 0 18px;color:#143e4d;font-size:22px;font-weight:bold;line-height:1.45">{{.Title}}</h1>
+          {{if .Recovery}}
+          <div style="font-size:15px;line-height:1.75;color:#253f48">
+            <p style="margin:0 0 12px">您好！</p>
+            <p style="margin:0 0 12px">您此前在 π星卡社的购买因卡台余额不足而暂时中断，给您带来不便，我们深表歉意。</p>
+            <p style="margin:0 0 14px">系统现已确认卡台余额恢复，满足您此前订单的采购金额要求。您可以返回商城，重新尝试付款。</p>
+            <p style="margin:0 0 18px;padding:12px 14px;background-color:#f0f8fa;border-left:3px solid #73b7c6">商品：{{.Recovery.Products}}<br>订单号：{{.Recovery.OrderNo}}</p>
+            <p style="margin:0 0 18px"><a href="https://www.qzweb.cloud/" style="display:inline-block;padding:11px 20px;background-color:#146277;color:white;text-decoration:none;border-radius:6px;font-weight:bold">返回商城继续购买</a></p>
+            <p style="margin:0 0 12px">如原订单已过期，请重新下单。商品价格、库存及付款条件以重新提交时的页面为准。</p>
+            <p style="margin:0 0 6px">如需帮助，请联系客服微信：<strong>Cqz0924ttxk</strong>。</p>
+          </div>
+          {{else}}
+          {{range $i, $paragraph := .Paragraphs}}
+          <div style="margin:0 0 14px;{{if $i}}padding-top:14px;border-top:1px solid #deebee;{{end}}font-size:15px;line-height:1.8;color:#253f48">
+            {{range $j, $line := $paragraph}}{{if $j}}<br>{{end}}<span style="white-space:pre-wrap">{{if $line.Label}}<strong style="color:#214e60">{{$line.Label}}</strong>{{end}}{{range $line.Parts}}{{if .Link}}<a href="{{.Text}}" style="color:#155e74;text-decoration:underline">{{.Text}}</a>{{else if .Amount}}<span style="white-space:nowrap">{{.Text}}</span>{{else}}{{.Text}}{{end}}{{end}}</span>{{end}}
+          </div>
+          {{end}}
+          {{end}}
+        </td></tr>
+        <tr><td align="center" bgcolor="#f3f9fa" style="padding:14px 18px;border-top:1px solid #deebee;border-radius:0 0 11px 11px;font-size:13px;line-height:20px">
+          <a href="https://www.qzweb.cloud/" style="color:#326273;text-decoration:underline">www.qzweb.cloud</a>
+        </td></tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>

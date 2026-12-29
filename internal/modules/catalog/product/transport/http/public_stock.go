@@ -142,6 +142,17 @@ func (h *PublicHandler) decorateUpstreamStock(product *productdomain.Product, it
 
 	for i := range item.Product.SKUs {
 		sku := &item.Product.SKUs[i]
+		if !sku.IsActive {
+			continue
+		}
+		local := int64(0)
+		if displayType == constants.FulfillmentTypeAuto {
+			local = sku.AutoStockAvailable
+			totalStock += int(local)
+			if local > 0 {
+				hasActiveMapping = true
+			}
+		}
 		sm, ok := skuMappingByLocal[sku.ID]
 		if !ok || !sm.UpstreamIsActive {
 			sku.UpstreamStock = 0
@@ -152,11 +163,7 @@ func (h *PublicHandler) decorateUpstreamStock(product *productdomain.Product, it
 
 		// 根据展示类型填充对应的库存字段，让前端详情页的库存判断逻辑正确工作
 		if displayType == constants.FulfillmentTypeAuto {
-			if sm.UpstreamStock == -1 {
-				sku.AutoStockAvailable = -1 // 前端对 auto 类型 -1 不做特殊处理，但总量为负时不限购
-			} else {
-				sku.AutoStockAvailable = int64(sm.UpstreamStock)
-			}
+			sku.AutoStockAvailable = domaincatalog.CombinedUpstreamStock(local, sm.UpstreamStock)
 		} else {
 			if sm.UpstreamStock == -1 {
 				sku.ManualStockTotal = constants.ManualStockUnlimited

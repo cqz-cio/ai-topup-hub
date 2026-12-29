@@ -48,7 +48,9 @@ import (
 	telegramauthapp "github.com/dujiao-next/internal/modules/identity/telegramauth/application"
 	usercontract "github.com/dujiao-next/internal/modules/identity/user/contract"
 	userauthapp "github.com/dujiao-next/internal/modules/identity/userauth/application"
+	browsersession "github.com/dujiao-next/internal/modules/identity/userauth/browsersession/transport/http"
 	usertotpapp "github.com/dujiao-next/internal/modules/identity/userauth/totp/application"
+	"github.com/dujiao-next/internal/modules/ipaccess"
 	memberlevelapp "github.com/dujiao-next/internal/modules/memberlevel/application"
 	memberlevelcontract "github.com/dujiao-next/internal/modules/memberlevel/contract"
 	memberlevelgormstore "github.com/dujiao-next/internal/modules/memberlevel/infrastructure/gormstore"
@@ -81,19 +83,24 @@ import (
 	uploadapp "github.com/dujiao-next/internal/modules/upload/application"
 	walletapp "github.com/dujiao-next/internal/modules/wallet/application"
 	walletgormstore "github.com/dujiao-next/internal/modules/wallet/infrastructure/gormstore"
+	"github.com/dujiao-next/internal/modules/wallet/spendauth"
 	"github.com/dujiao-next/internal/queue"
 	"github.com/dujiao-next/internal/shared/mailbrand"
 )
 
 // Container 声明应用运行期共享的依赖表面；具体构造过程按职责拆分在同包装配文件中。
 type Container struct {
-	AutoRechargeService *autorechargeapp.Service
-	BSCUSDTService      *bscusdt.Service
-	PlasmaUSDTService   *bscusdt.Service
-	TronUSDTService     *bscusdt.Service
-	Config              *config.Config
-	RuntimeMode         string
-	QueueClient         *queue.Client
+	WalletSpendConfirmations spendauth.ConfirmationService
+	BrowserSessions          *browsersession.Store
+	AutoRechargeService      *autorechargeapp.Service
+	BSCUSDTService           *bscusdt.Service
+	PlasmaUSDTService        *bscusdt.Service
+	TronUSDTService          *bscusdt.Service
+	Config                   *config.Config
+	RuntimeMode              string
+	MemberDeliveryMail       bool
+	MemberRewardsEnabled     func() bool
+	QueueClient              *queue.Client
 
 	// Repositories
 	AdminStore             admincontract.Store
@@ -199,6 +206,7 @@ type Container struct {
 	TelegramBroadcastService      *broadcastapp.Service
 	MemberLevelService            *memberlevelapp.Service
 	AdProxyService                *adproxyapp.Service
+	IPAccess                      *ipaccess.Service
 	OrderRiskControlService       *orderriskapp.Service
 	ComplianceService             *complianceapp.Service
 

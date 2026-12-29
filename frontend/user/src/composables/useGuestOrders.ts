@@ -44,7 +44,11 @@ export function useGuestOrders() {
     savedAuth.value = payload
   }
 
+  let searchVersion = 0
   const clearSaved = () => {
+    searchVersion++
+    debouncedLoadOrders.cancel()
+    loading.value = false
     hasSearched.value = false
     clearGuestOrderAuth()
     savedAuth.value = { email: '', order_password: '' }
@@ -67,11 +71,13 @@ export function useGuestOrders() {
       error.value = t('guestOrders.errors.missing')
       return
     }
+    searchVersion++
     persistAuth()
     await debouncedLoadOrders(1)
   }
 
   const loadOrders = async (page: number) => {
+    const version = ++searchVersion
     loading.value = true
     hasSearched.value = false
     try {
@@ -82,6 +88,7 @@ export function useGuestOrders() {
         page,
         page_size: pagination.value.page_size,
       })
+      if (version !== searchVersion) return
       orders.value = response.data.data || []
       hasSearched.value = true
       pagination.value = response.data.pagination || pagination.value
@@ -89,10 +96,11 @@ export function useGuestOrders() {
         error.value = t('guestOrders.errors.notFound')
       }
     } catch (err: any) {
+      if (version !== searchVersion) return
       orders.value = []
       error.value = err.message || t('guestOrders.errors.searchFailed')
     } finally {
-      loading.value = false
+      if (version === searchVersion) loading.value = false
     }
   }
 
@@ -164,6 +172,7 @@ export function useGuestOrders() {
   })
 
   onUnmounted(() => {
+    searchVersion++
     debouncedLoadOrders.cancel()
   })
 

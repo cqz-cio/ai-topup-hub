@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import { useAdminAuthStore } from '@/stores/auth'
 import { computed, ref, reactive, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
-import type { AdminCategory, CatalogSeoMeta, LocalizedText } from '@/api/types'
+import type { AdminCategory, LocalizedText } from '@/api/types'
 import IdCell from '@/components/IdCell.vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -11,7 +12,6 @@ import { Dialog, DialogScrollContent, DialogHeader, DialogTitle } from '@/compon
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import TableSkeleton from '@/components/TableSkeleton.vue'
-import SeoShareImage from '@/components/admin/SeoShareImage.vue'
 import MediaPicker from '@/components/admin/MediaPicker.vue'
 import { getLocalizedText } from '@/utils/format'
 import { getImageUrl } from '@/utils/image'
@@ -20,6 +20,7 @@ import { confirmAction } from '@/utils/confirm'
 import { buildAdminCategoryPath, createAdminCategoryMap, flattenAdminCategories } from '@/utils/category'
 import { useFormValidation, rules } from '@/composables/useFormValidation'
 
+const auth = useAdminAuthStore()
 const { t } = useI18n()
 const loading = ref(false)
 const showModal = ref(false)
@@ -35,28 +36,10 @@ const languages = computed(() => [
   { code: 'en-US', name: t('admin.common.lang.enUS') },
 ])
 
-const generatingSlug = ref(false)
-const generateSlug = async () => {
-  const title = form.name['zh-CN'] || form.name[currentLang.value] || form.name['en-US']
-  if (!title?.trim()) { notifyError('请先填写商品或分类名称'); return }
-  generatingSlug.value = true
-  try {
-    const response = await adminAPI.getCategories({ suggest_slug: title, ...(form.id ? { exclude_id: form.id } : {}) })
-    form.slug = response.data.data.slug
-  } catch (err) { notifyError((err as Error)?.message || '生成失败') }
-  finally { generatingSlug.value = false }
-}
-const updateShareImage = (value: string) => {
-  form.seo_meta.og_image = value
-  form.seo_meta.og_image_width = value ? 1200 : 0
-  form.seo_meta.og_image_height = value ? 630 : 0
-}
-
 const form = reactive({
   id: 0,
   parent_id: 0,
   name: { 'zh-CN': '', 'zh-TW': '', 'en-US': '' } as LocalizedText,
-  seo_meta: {} as CatalogSeoMeta,
   slug: '',
   icon: '',
   sort_order: 0,
@@ -116,7 +99,9 @@ const fetchCategories = async () => {
   }
 }
 
+let editorVersion = 0
 const openCreateModal = () => {
+  ++editorVersion
   isEditing.value = false
   currentLang.value = 'zh-CN'
   clearErrors()
@@ -124,8 +109,7 @@ const openCreateModal = () => {
     id: 0,
     parent_id: 0,
     name: { 'zh-CN': '', 'zh-TW': '', 'en-US': '' },
-    seo_meta: {} as CatalogSeoMeta,
-  slug: '',
+    slug: '',
     icon: '',
     sort_order: 0,
   })
@@ -133,6 +117,8 @@ const openCreateModal = () => {
 }
 
 const openEditModal = (category: AdminCategory) => {
+  ++editorVersion
+  if (!auth.hasPermission('PUT:/admin/categories/:id')) return
   isEditing.value = true
   currentLang.value = 'zh-CN'
 
@@ -143,7 +129,6 @@ const openEditModal = (category: AdminCategory) => {
     id: category.id,
     parent_id: category.parent_id || 0,
     name,
-    seo_meta: { ...(category.seo_meta || {}) },
     slug: category.slug,
     icon: category.icon || '',
     sort_order: category.sort_order,
@@ -152,11 +137,14 @@ const openEditModal = (category: AdminCategory) => {
 }
 
 const closeModal = () => {
+  ++editorVersion
   showModal.value = false
   clearErrors()
 }
 
 const handleSubmit = async () => {
+  if (submitting.value) return
+  const version = editorVersion
   if (!validate({ slug: form.slug, name: form.name['zh-CN'] } as Record<string, unknown>)) return
   submitting.value = true
   try {
@@ -166,7 +154,7 @@ const handleSubmit = async () => {
     } else {
       await adminAPI.createCategory(payload)
     }
-    closeModal()
+    if (version === editorVersion) closeModal()
     fetchCategories()
   } catch (err: any) {
     notifyError(t('admin.categories.errors.operationFailed', { message: err?.message || '' }))
@@ -199,11 +187,14 @@ const handleDelete = async (category: AdminCategory) => {
 }
 
 const openEditById = async (rawId: unknown) => {
+  const version = ++editorVersion
+  if (!auth.hasPermission('PUT:/admin/categories/:id')) return
   const id = Number(rawId)
   if (!Number.isFinite(id) || id <= 0) return
   if (!categories.value.length) {
     await fetchCategories()
   }
+  if (version !== editorVersion) return
   const target = categories.value.find((item) => item.id === id)
   if (target) {
     openEditModal(target)
@@ -231,7 +222,7 @@ watch(
   <div class="space-y-6">
     <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <h1 class="text-2xl font-semibold">{{ t('admin.categories.title') }}</h1>
-      <Button class="w-full sm:w-auto" @click="openCreateModal">{{ t('admin.categories.create') }}</Button>
+      <Button class="w-full sm:w-auto" :disabled="!auth.hasPermission('POST:/admin/categories')" @click="openCreateModal">{{ t('admin.categories.create') }}</Button>
     </div>
 
     <div class="rounded-xl border border-border bg-card overflow-x-auto">
@@ -286,16 +277,17 @@ watch(
               <span
                 class="inline-flex cursor-pointer rounded-full border px-2.5 py-1 text-xs transition-colors"
                 :class="item.category.is_active ? 'text-emerald-700 border-emerald-200 bg-emerald-50 hover:bg-emerald-100' : 'text-muted-foreground border-border bg-muted/30 hover:bg-muted/50'"
-                :title="item.category.is_active ? t('admin.categories.status.clickToDeactivate') : t('admin.categories.status.clickToActivate')"
-                @click="toggleActive(item.category)"
+                :aria-disabled="!auth.hasPermission('PATCH:/admin/categories/:id/active')"
+                :title="!auth.hasPermission('PATCH:/admin/categories/:id/active') ? undefined : item.category.is_active ? t('admin.categories.status.clickToDeactivate') : t('admin.categories.status.clickToActivate')"
+                @click="auth.hasPermission('PATCH:/admin/categories/:id/active') && toggleActive(item.category)"
               >
                 {{ item.category.is_active ? t('admin.categories.status.active') : t('admin.categories.status.inactive') }}
               </span>
             </TableCell>
             <TableCell class="min-w-[140px] px-6 py-4 text-right">
               <div class="flex items-center justify-end gap-2">
-                <Button size="sm" variant="outline" @click="openEditModal(item.category)">{{ t('admin.categories.actions.edit') }}</Button>
-                <Button size="sm" variant="destructive" @click="handleDelete(item.category)">{{ t('admin.categories.actions.delete') }}</Button>
+                <Button size="sm" variant="outline" :disabled="!auth.hasPermission('PUT:/admin/categories/:id')" @click="openEditModal(item.category)">{{ t('admin.categories.actions.edit') }}</Button>
+                <Button size="sm" variant="destructive" :disabled="!auth.hasPermission('DELETE:/admin/categories/:id')" @click="handleDelete(item.category)">{{ t('admin.categories.actions.delete') }}</Button>
               </div>
             </TableCell>
           </TableRow>
@@ -332,8 +324,7 @@ watch(
 
           <div>
             <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.categories.form.slug') }}</label>
-            <Button type="button" variant="outline" size="sm" class="mb-2" :disabled="generatingSlug" @click="generateSlug">根据名称生成</Button>
-            <Input v-model="form.slug" pattern="[a-z0-9]+(-[a-z0-9]+)*" maxlength="80" :placeholder="t('admin.categories.form.slugPlaceholder')" />
+            <Input v-model="form.slug" :placeholder="t('admin.categories.form.slugPlaceholder')" />
             <p v-if="errors.slug" class="text-xs text-destructive mt-1">{{ errors.slug }}</p>
           </div>
 
@@ -360,8 +351,7 @@ watch(
 
           <div>
             <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.categories.form.icon') }}</label>
-            <SeoShareImage :model-value="form.seo_meta.og_image" class="mb-4" @update:model-value="updateShareImage" />
-              <MediaPicker v-model="form.icon" scene="category" />
+            <MediaPicker v-model="form.icon" scene="category" />
           </div>
 
           <div>

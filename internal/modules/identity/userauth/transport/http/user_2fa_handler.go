@@ -3,10 +3,11 @@ package userauthhttp
 import (
 	"context"
 	"errors"
+	"github.com/dujiao-next/internal/accountguard"
 	"time"
 
 	"github.com/dujiao-next/internal/constants"
-	userpresenter "github.com/dujiao-next/internal/modules/identity/userauth/transport/presenter"
+	browsersession "github.com/dujiao-next/internal/modules/identity/userauth/browsersession/transport/http"
 	"github.com/dujiao-next/internal/platform/http/ginutil"
 	"github.com/dujiao-next/internal/platform/http/response"
 
@@ -45,7 +46,8 @@ type UserTOTPSetupResult struct {
 type UserTOTPEnableResult struct {
 	EnabledAt     time.Time `json:"enabled_at"`
 	RecoveryCodes []string  `json:"recovery_codes"`
-	Token         string    `json:"token"`
+	Token         string    `json:"token,omitempty"`
+	CSRFToken     string    `json:"csrf_token,omitempty"`
 	ExpiresAt     time.Time `json:"expires_at"`
 }
 
@@ -182,7 +184,7 @@ func (h *User2FAHandler) EnableUser2FA(c *gin.Context) {
 	}
 	loginRes, signErr := h.auth.CompleteLoginAfter2FA(uid, false)
 	if signErr == nil && loginRes != nil {
-		res.Token = loginRes.Token
+		res.Token, res.CSRFToken, _ = browsersession.Rotate(c, loginRes.User, loginRes.Token, loginRes.ExpiresAt)
 		res.ExpiresAt = loginRes.ExpiresAt
 	}
 	response.Success(c, res)
@@ -196,6 +198,10 @@ type DisableUser2FARequest struct {
 
 // DisableUser2FA 关闭 2FA。
 func (h *User2FAHandler) DisableUser2FA(c *gin.Context) {
+	if id, ok := ginutil.GetUserID(c); ok && accountguard.Current().Owner(id) {
+		response.Forbidden(c, "受保护账号必须保留验证器")
+		return
+	}
 	uid, ok := ginutil.GetUserID(c)
 	if !ok {
 		return
@@ -335,12 +341,7 @@ func (h *User2FAHandler) VerifyUser2FA(c *gin.Context) {
 		return
 	}
 	h.recordLogin(c, loginRes.User.Email, loginRes.User.ID, constants.LoginLogStatusSuccess, "", resolvedChallengeLoginSource(claims))
-	response.Success(c, gin.H{
-		"requires_totp": false,
-		"user":          userpresenter.NewUserAuthBriefResp(loginRes.User),
-		"token":         loginRes.Token,
-		"expires_at":    loginRes.ExpiresAt.Format("2006-01-02T15:04:05Z07:00"),
-	})
+	writeLoginSession(c, loginRes.User, loginRes.Token, loginRes.ExpiresAt, "authenticator")
 }
 
 func resolvedChallengeLoginSource(claims *UserChallengeClaims) string {

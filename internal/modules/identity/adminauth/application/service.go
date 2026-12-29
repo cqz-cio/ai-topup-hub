@@ -3,6 +3,7 @@ package application
 import (
 	"context"
 	"errors"
+	"github.com/dujiao-next/internal/accountguard"
 	"time"
 
 	"github.com/dujiao-next/internal/cache"
@@ -143,6 +144,9 @@ func (s *Service) Login(username, password string) (*LoginResult, error) {
 		return nil, ErrInvalidCredentials
 	}
 
+	if accountguard.AdminRequired() && admin.TOTPEnabledAt == nil {
+		return nil, accountguard.ErrBind
+	}
 	// 已启用 2FA → 仅签发挑战 token
 	if admin.TOTPEnabledAt != nil {
 		challenge, jti, expiresAt, err := s.IssueChallengeToken(admin.ID)
@@ -216,6 +220,12 @@ func (s *Service) ParseChallengeToken(tokenString string) (*ChallengeClaims, err
 	}
 	if claims.Purpose != challenge.PurposeTwoFactor || claims.Typ != jwttoken.TypeTwoFactorChallenge {
 		return nil, errors.New("invalid challenge purpose")
+	}
+	if accountguard.AdminRequired() {
+		u, err := s.adminRepo.GetByID(claims.AdminID)
+		if err != nil || u == nil || u.TOTPEnabledAt == nil || claims.IssuedAt == nil || (u.TokenInvalidBefore != nil && claims.IssuedAt.Unix() <= u.TokenInvalidBefore.Unix()) {
+			return nil, errors.New("stale admin challenge")
+		}
 	}
 	return claims, nil
 }

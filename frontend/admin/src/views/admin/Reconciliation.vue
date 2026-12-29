@@ -103,7 +103,9 @@ const resolveItemId = ref<number | null>(null)
 const resolveRemark = ref('')
 const resolving = ref(false)
 
+let listSequence = 0
 const fetchJobs = async (page = 1, options: ListFetchOptions = {}) => {
+  const request = ++listSequence
   if (!options.preserveRows) loading.value = true
   try {
     const params: Record<string, unknown> = { page, page_size: pagination.page_size }
@@ -112,6 +114,7 @@ const fetchJobs = async (page = 1, options: ListFetchOptions = {}) => {
     if (filters.connection_id && filters.connection_id !== '__all__') params.connection_id = filters.connection_id
 
     const res = await adminAPI.getReconciliationJobs(params)
+    if (request !== listSequence) return false
     jobs.value = (res.data.data || []) as (AdminReconciliationJob & Record<string, unknown>)[]
     const p = res.data.pagination
     if (p) {
@@ -120,10 +123,13 @@ const fetchJobs = async (page = 1, options: ListFetchOptions = {}) => {
       pagination.total = p.total
       pagination.total_page = p.total_page
     }
+    return true
   } catch {
+    if (request !== listSequence) return false
     if (!options.preserveRows) jobs.value = []
+    return false
   } finally {
-    if (!options.preserveRows) loading.value = false
+    if (request === listSequence) loading.value = false
   }
 }
 

@@ -6,6 +6,9 @@ import (
 	"github.com/dujiao-next/internal/shared/money"
 )
 
+// DefaultAlipayFeeRateBP is the shop's standard 0.60% Alipay order rate.
+const DefaultAlipayFeeRateBP = 60
+
 // UserPrice fixes a customer's unit price. SKU 0 applies to every SKU of a product.
 type UserPrice struct {
 	ID          uint         `gorm:"primarykey" json:"id"`

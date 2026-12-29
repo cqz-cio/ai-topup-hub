@@ -2,18 +2,31 @@ package publicpagewiring
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/dujiao-next/internal/constants"
+	product "github.com/dujiao-next/internal/modules/catalog/product/transport/presenter"
 	contentapp "github.com/dujiao-next/internal/modules/content/application"
 	contentcontract "github.com/dujiao-next/internal/modules/content/contract"
 	contentdomain "github.com/dujiao-next/internal/modules/content/domain"
 	contenthttp "github.com/dujiao-next/internal/modules/content/transport/http"
 	reseller "github.com/dujiao-next/internal/modules/reseller/contract"
+	settings "github.com/dujiao-next/internal/modules/settings/application"
 	"github.com/dujiao-next/internal/platform/http/publicpage"
 	"github.com/dujiao-next/internal/shared/jsonmap"
+	"github.com/dujiao-next/internal/shared/money"
+	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 )
 
 type siteSettings struct {
@@ -147,4 +160,171 @@ func TestNoticeListUsesPublishedNoticeQueryAndOwnPagination(t *testing.T) {
 	if _, err = s.NoticeList(context.Background(), 3, ""); !errors.Is(err, publicpage.ErrNotFound) {
 		t.Fatal(err)
 	}
+}
+
+type feedFixture struct {
+	rows     []product.Product
+	count    int
+	failAt   int
+	currency string
+}
+
+func (f *feedFixture) GetSiteBrand() (settings.SiteBrand, error) {
+	// A legacy configured URL must neither disable the feed nor leak into links.
+	return settings.SiteBrand{SiteName: "π星卡社", SiteURL: "http://legacy.invalid/"}, nil
+}
+func (f *feedFixture) GetSiteCurrency(fallback string) (string, error) {
+	if f.currency != "" {
+		return f.currency, nil
+	}
+	return fallback, nil
+}
+func (f *feedFixture) ListAnonymousProducts(_ context.Context, category string, page, size int) ([]product.Product, int64, error) {
+	f.count++
+	if category != "" || page == f.failAt {
+		return nil, 0, errors.New("private error")
+	}
+	return f.rows[(page-1)*size : min(page*size, len(f.rows))], int64(len(f.rows)), nil
+}
+
+func feedProduct() product.Product {
+	effective := money.FromDecimal(decimal.NewFromInt(105))
+	return product.Product{ID: 125, Slug: "plus-sku", Title: jsonmap.JSON{"zh-CN": "月卡", "en-US": "Monthly"},
+		PriceAmount: money.FromDecimal(decimal.NewFromInt(115)), EffectivePriceAmount: &effective, StockStatus: "in_stock",
+		ManualStockAvailable: 456, Content: jsonmap.JSON{"zh-CN": "private note"}}
+}
+
+func feedEngine(f *feedFixture) *gin.Engine {
+	r := gin.New()
+	RegisterBigejia(r, f, f)
+	return r
+}
+
+func feedRequest(r http.Handler, method, host string, tenant reseller.TenantContext) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, "https://"+host+"/bigejia.json?page=3&user_id=7", nil)
+	req.Header.Set("Authorization", "Bearer fixture")
+	req.Header.Set("Cookie", "theme=fixture")
+	req.Header.Set("X-Forwarded-Host", "foreign.invalid")
+	req = req.WithContext(reseller.WithTenantContext(req.Context(), tenant))
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestBigejiaPublicResponse(t *testing.T) {
+	main := reseller.MainTenantContext(feedHost)
+	f := &feedFixture{rows: []product.Product{feedProduct()}}
+	r := feedEngine(f)
+	res := feedRequest(r, "GET", feedHost, main)
+	expected := `{"format":"bigejia.v1","name":"π星卡社","currency":"CNY","items":[{"id":"125","title":"月卡","price":105.00,"status":"in_stock","url":"https://www.qzweb.cloud/products/plus-sku"}]}`
+	if res.Code != 200 || res.Body.String() != expected || res.Header().Get("Content-Type") != "application/json; charset=utf-8" || res.Header().Get("X-Robots-Tag") != "noindex" || res.Header().Get("Set-Cookie") != "" {
+		t.Fatalf("unexpected response %v %s", res.Header(), res.Body)
+	}
+	head := feedRequest(r, "HEAD", feedHost, main)
+	if head.Code != 200 || head.Body.Len() != 0 || head.Header().Get("Content-Length") != strconv.Itoa(len(expected)) || f.count != 1 {
+		t.Fatal("HEAD or cache mismatch")
+	}
+	if feedRequest(r, "GET", "foreign.invalid", main).Code != 404 ||
+		feedRequest(r, "GET", feedHost, reseller.ResellerTenantContext(feedHost, 1, 2, feedHost)).Code != 404 ||
+		feedRequest(r, "POST", feedHost, main).Code == 200 {
+		t.Fatal("unexpected access")
+	}
+}
+
+func TestBigejiaItems(t *testing.T) {
+	p := feedProduct()
+	p.EffectivePriceAmount = nil
+	p.Title = jsonmap.JSON{"en-US": "Monthly"}
+	p.PriceAmount = money.FromDecimal(decimal.RequireFromString("39.84"))
+	p.Slug = "套装 1"
+	for from, want := range map[string]string{"in_stock": "in_stock", "low_stock": "low_stock", "out_of_stock": "out_of_stock", "unlimited": "in_stock"} {
+		p.StockStatus = from
+		got, ok := listedItem(p)
+		if !ok || got.Status != want || got.Price != "39.84" || got.Title != "Monthly" || got.URL != feedOrigin+"/products/%E5%A5%97%E8%A3%85%201" {
+			t.Fatal(got)
+		}
+	}
+	p.IsSoldOut = true
+	p.StockStatus = "unlimited"
+	if v, _ := listedItem(p); v.Status != "out_of_stock" {
+		t.Fatal(v)
+	}
+	for _, slug := range []string{"", ".", "..", "../account", "//foreign.invalid", "%2fadmin", "z?x=1", "x#y", "x\\y"} {
+		p.Slug = slug
+		if _, ok := listedItem(p); ok {
+			t.Fatal(slug)
+		}
+	}
+	p = feedProduct()
+	p.PriceUnavailable = true
+	if _, ok := listedItem(p); ok {
+		t.Fatal("unavailable price")
+	}
+	p = feedProduct()
+	p.EffectivePriceAmount = &money.Amount{}
+	if _, ok := listedItem(p); ok {
+		t.Fatal("zero price")
+	}
+}
+
+func TestBigejiaBoundsAndErrors(t *testing.T) {
+	f := &feedFixture{}
+	for i := 1; i <= 520; i++ {
+		p := feedProduct()
+		p.ID = uint(i)
+		p.Slug = fmt.Sprintf("p-%d", i)
+		f.rows = append(f.rows, p)
+	}
+	body, err := buildPriceList(t.Context(), f, f)
+	var parsed priceList
+	if err != nil || json.Unmarshal(body, &parsed) != nil || len(parsed.Items) != 500 || f.count != 5 || len(body) > feedMaxBytes {
+		t.Fatal(err, len(parsed.Items), f.count)
+	}
+	f.failAt = 2
+	f.count = 0
+	r := feedEngine(f)
+	fail := feedRequest(r, "GET", feedHost, reseller.MainTenantContext(feedHost))
+	if fail.Code != 503 || fail.Header().Get("Retry-After") == "" || fail.Body.Len() != 0 {
+		t.Fatal("partial or private error response")
+	}
+	f.failAt = 0
+	f.currency = "USD"
+	if _, err := buildPriceList(t.Context(), f, f); err == nil {
+		t.Fatal("wrong currency")
+	}
+	f.currency = "CNY"
+	f.rows[0].Title = jsonmap.JSON{"zh-CN": strings.Repeat("x", feedMaxBytes)}
+	if _, err := buildPriceList(t.Context(), f, f); err == nil {
+		t.Fatal("oversized feed")
+	}
+	f.rows = nil
+	body, err = buildPriceList(t.Context(), f, f)
+	if err != nil || !strings.Contains(string(body), `"items":[]`) {
+		t.Fatal("invalid empty catalog")
+	}
+}
+
+func TestBigejiaCacheRefresh(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := &feedFixture{rows: []product.Product{feedProduct()}}
+		r := feedEngine(f)
+		main := reseller.MainTenantContext(feedHost)
+		var wg sync.WaitGroup
+		for range 12 {
+			wg.Go(func() {
+				if feedRequest(r, "GET", feedHost, main).Code != 200 {
+					t.Error("parallel fetch")
+				}
+			})
+		}
+		wg.Wait()
+		if f.count != 1 {
+			t.Fatal(f.count)
+		}
+		f.rows[0].IsSoldOut = true
+		time.Sleep(31 * time.Second)
+		if !strings.Contains(feedRequest(r, "GET", feedHost, main).Body.String(), "out_of_stock") || f.count != 2 {
+			t.Fatal("stale stock")
+		}
+	})
 }

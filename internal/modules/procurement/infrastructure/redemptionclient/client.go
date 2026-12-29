@@ -111,12 +111,13 @@ func (c *Client) Rewrite(order *domain.LocalOrder, connectionID uint, f *contrac
 		return nil, errors.New("unsupported redemption delivery; preserve supplier payload for review")
 	}
 	request := struct {
-		Reference string                 `json:"reference"`
-		Payload   string                 `json:"payload"`
-		Quantity  int                    `json:"quantity"`
-		Metadata  map[string]interface{} `json:"metadata"`
+		Reference          string                 `json:"reference"`
+		Payload            string                 `json:"payload"`
+		Quantity           int                    `json:"quantity"`
+		SourceOrderPayload string                 `json:"source_order_payload,omitempty"`
+		Metadata           map[string]interface{} `json:"metadata"`
 	}{
-		Reference: fmt.Sprintf("shop:%d:order:%d", connectionID, order.ID), Payload: f.Payload, Quantity: order.Items[0].Quantity,
+		Reference: fmt.Sprintf("shop:%d:order:%d", connectionID, order.ID), Payload: f.Payload, Quantity: order.Items[0].Quantity, SourceOrderPayload: f.SourceOrderPayload,
 	}
 	name, _ := order.Items[0].Title["zh-CN"].(string)
 	if name == "" {
@@ -142,6 +143,16 @@ func (c *Client) Rewrite(order *domain.LocalOrder, connectionID uint, f *contrac
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
+		if response.StatusCode == http.StatusUnprocessableEntity {
+			var failure struct {
+				Error struct {
+					Code string `json:"code"`
+				} `json:"error"`
+			}
+			if json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&failure) == nil && failure.Error.Code == "CARD_ROUTE_REVIEW" {
+				return nil, contract.ErrDeliverySiteMissing
+			}
+		}
 		return nil, errors.New("redemption issuer rejected delivery; preserve source and retry only the same reference")
 	}
 	var result struct {
@@ -156,6 +167,7 @@ func (c *Client) Rewrite(order *domain.LocalOrder, connectionID uint, f *contrac
 		return nil, err
 	}
 	copy := *f
+	copy.SourceOrderPayload = ""
 	copy.Payload = payload
 	copy.InstructionsOverride = customerInstructions(c.origin)
 	return &copy, nil

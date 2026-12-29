@@ -11,7 +11,7 @@ func IsStatusConsistent(localStatus, upstreamStatus string) bool {
 	localStatus = strings.ToLower(strings.TrimSpace(localStatus))
 	upstreamStatus = strings.ToLower(strings.TrimSpace(upstreamStatus))
 	switch localStatus {
-	case constants.ProcurementStatusCompleted, constants.ProcurementStatusFulfilled:
+	case constants.ProcurementStatusCompleted, constants.ProcurementStatusFulfilled, constants.ProcurementStatusManualDelivered:
 		return upstreamStatus == "completed" || upstreamStatus == "delivered" || upstreamStatus == "fulfilled" ||
 			upstreamStatus == "refunded" || upstreamStatus == "partially_refunded"
 	case constants.ProcurementStatusCanceled:

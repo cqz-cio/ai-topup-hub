@@ -51,6 +51,7 @@ func (c *Consumer) handleOrderStatusEmail(ctx context.Context, task *asynq.Task)
 		return nil
 	}
 	// 消费侧二次校验开关：避免 SMTP/订单通知关闭后，旧任务（含 retry/scheduled 中的任务）继续触发发送。
+	standardEmails := true
 	if c.SettingService != nil && c.Config != nil {
 		smtpSetting, smtpErr := c.SettingService.GetSMTPSetting(c.Config.Email)
 		if smtpErr != nil {
@@ -58,7 +59,9 @@ func (c *Consumer) handleOrderStatusEmail(ctx context.Context, task *asynq.Task)
 			logger.Warnw("worker_order_status_email_load_smtp_setting_failed", "order_id", payload.OrderID, "error", smtpErr)
 			return nil
 		}
-		if !smtpSetting.Enabled || !smtpSetting.OrderNotificationEnabled {
+		standardEmails = smtpSetting.OrderNotificationEnabled
+		// 仅已交付任务允许继续核实下单时的单品通知标记。SMTP 总开关始终有效。
+		if !smtpSetting.Enabled || (!standardEmails && payloadStatus != constants.OrderStatusDelivered) {
 			logger.Debugw("worker_order_status_email_skip_setting_disabled",
 				"order_id", payload.OrderID,
 				"smtp_enabled", smtpSetting.Enabled,
@@ -77,6 +80,23 @@ func (c *Consumer) handleOrderStatusEmail(ctx context.Context, task *asynq.Task)
 	}
 	if order == nil {
 		logger.Debugw("worker_order_status_email_skip_order_not_found", "order_id", payload.OrderID)
+		return nil
+	}
+	// Registered storefront deliveries are consolidated by the durable mail worker.
+	// Keep the original guest and reseller policies, including manual notices.
+	if c.MemberDeliveryMail && order.UserID != 0 && order.ResellerID == nil {
+		switch payloadStatus {
+		case constants.OrderStatusDelivered, constants.OrderStatusCompleted, constants.OrderStatusPartiallyDelivered:
+			return nil
+		}
+	}
+	if order.HasDeliveryNotice() && payloadStatus == constants.OrderStatusDelivered {
+		if c.EmailSender == nil {
+			return fmt.Errorf("manual delivery sender unavailable")
+		}
+		return sendDeliveryNotice(order, c.orderReader, c.EmailSender.SendCustomEmail)
+	}
+	if !standardEmails {
 		return nil
 	}
 	status := payloadStatus
@@ -227,8 +247,9 @@ func (c *Consumer) resolveOrderEmailBrand(ctx context.Context, order *orderdomai
 			return mailbrand.Brand{}, err
 		}
 		return mailbrand.Brand{
-			SiteName: strings.TrimSpace(brand.SiteName),
-			SiteURL:  strings.TrimRight(strings.TrimSpace(brand.SiteURL), "/"),
+			SiteName:  strings.TrimSpace(brand.SiteName),
+			SiteURL:   strings.TrimRight(strings.TrimSpace(brand.SiteURL), "/"),
+			MainStore: true,
 		}, nil
 	}
 	return mailbrand.Brand{}, nil
@@ -404,7 +425,7 @@ func localizedInstructionsText(raw jsonmap.JSON, locale string) string {
 
 // buildOrderFulfillmentEmailPayload 组装订单状态邮件中的交付内容文本。
 func buildOrderFulfillmentEmailPayload(order *orderdomain.Order) string {
-	if order == nil {
+	if order == nil || order.HasDeliveryNotice() {
 		return ""
 	}
 	if order.Fulfillment != nil {
@@ -418,7 +439,7 @@ func buildOrderFulfillmentEmailPayload(order *orderdomain.Order) string {
 	}
 	parts := make([]string, 0, len(order.Children))
 	for _, child := range order.Children {
-		if child.Fulfillment == nil {
+		if child.Fulfillment == nil || child.HasDeliveryNotice() {
 			continue
 		}
 		content := strings.TrimSpace(child.Fulfillment.Payload)

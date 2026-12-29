@@ -2,6 +2,7 @@ package userauthhttp
 
 import (
 	"errors"
+	"github.com/dujiao-next/internal/accountguard"
 	"time"
 
 	userdomain "github.com/dujiao-next/internal/modules/identity/user/domain"
@@ -9,6 +10,7 @@ import (
 	"github.com/dujiao-next/internal/constants"
 	captcha "github.com/dujiao-next/internal/modules/captcha/contract"
 	captchahttp "github.com/dujiao-next/internal/modules/captcha/transport/http"
+	browsersession "github.com/dujiao-next/internal/modules/identity/userauth/browsersession/transport/http"
 	userpresenter "github.com/dujiao-next/internal/modules/identity/userauth/transport/presenter"
 	"github.com/dujiao-next/internal/platform/http/ginutil"
 	"github.com/dujiao-next/internal/platform/http/response"
@@ -21,6 +23,24 @@ var (
 	ErrInvalidCredentials = errors.New("invalid credentials")
 	ErrEmailNotVerified   = errors.New("email not verified")
 )
+
+func writeLoginSession(c *gin.Context, user *userdomain.User, token string, expires time.Time, proof string) {
+	if accountguard.Current().Owner(user.ID) && (user.TOTPEnabledAt == nil || proof != "authenticator") {
+		accountguard.Error(c, accountguard.ErrBind)
+		return
+	}
+	bearer, csrf, ok := browsersession.Issue(c, user, token, expires, proof)
+	if !ok {
+		return
+	}
+	payload := gin.H{"requires_totp": false, "user": userpresenter.NewUserAuthBriefResp(user), "expires_at": expires.Format(time.RFC3339)}
+	if csrf != "" {
+		payload["csrf_token"] = csrf
+	} else {
+		payload["token"] = bearer
+	}
+	response.Success(c, payload)
+}
 
 // UserLoginSettings 是注册端点所需的设置端口。
 type UserLoginSettings interface {
@@ -130,11 +150,7 @@ func (h *UserLoginHandler) UserRegister(c *gin.Context) {
 		return
 	}
 
-	response.Success(c, gin.H{
-		"user":       userpresenter.NewUserAuthBriefResp(user),
-		"token":      token,
-		"expires_at": expiresAt.Format("2006-01-02T15:04:05Z07:00"),
-	})
+	writeLoginSession(c, user, token, expiresAt, "")
 }
 
 // UserLogin 用户登录。
@@ -169,13 +185,20 @@ func (h *UserLoginHandler) UserLogin(c *gin.Context) {
 		}
 	}
 
+	if !accountguard.Admit(c, req.Email, false) {
+		return
+	}
 	res, err := h.auth.LoginStep1(req.Email, req.Password, req.RememberMe)
 	if err != nil {
+		if accountguard.Error(c, err) {
+			return
+		}
 		switch {
 		case errors.Is(err, ErrInvalidEmail):
 			h.recordLogin(c, req.Email, 0, constants.LoginLogStatusFailed, constants.LoginLogFailReasonInvalidEmail, constants.LoginLogSourceWeb)
 			ginutil.RespondError(c, response.CodeBadRequest, "error.email_invalid", nil)
 		case errors.Is(err, ErrInvalidCredentials):
+			accountguard.Failed(req.Email, false)
 			h.recordLogin(c, req.Email, 0, constants.LoginLogStatusFailed, constants.LoginLogFailReasonInvalidCredentials, constants.LoginLogSourceWeb)
 			ginutil.RespondError(c, response.CodeUnauthorized, "error.login_invalid", nil)
 		case errors.Is(err, ErrEmailNotVerified):
@@ -202,10 +225,5 @@ func (h *UserLoginHandler) UserLogin(c *gin.Context) {
 	}
 
 	h.recordLogin(c, res.User.Email, res.User.ID, constants.LoginLogStatusSuccess, "", constants.LoginLogSourceWeb)
-	response.Success(c, gin.H{
-		"requires_totp": false,
-		"user":          userpresenter.NewUserAuthBriefResp(res.User),
-		"token":         res.Token,
-		"expires_at":    res.ExpiresAt.Format("2006-01-02T15:04:05Z07:00"),
-	})
+	writeLoginSession(c, res.User, res.Token, res.ExpiresAt, "")
 }

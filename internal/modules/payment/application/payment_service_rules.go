@@ -1,17 +1,22 @@
 package application
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
 	"fmt"
+	"strconv"
 	"strings"
-
-	paymentdomain "github.com/dujiao-next/internal/modules/payment/domain"
-
-	orderapp "github.com/dujiao-next/internal/modules/order/application"
-	orderdomain "github.com/dujiao-next/internal/modules/order/domain"
+	"time"
 
 	"github.com/dujiao-next/internal/constants"
+	orderapp "github.com/dujiao-next/internal/modules/order/application"
+	orderdomain "github.com/dujiao-next/internal/modules/order/domain"
+	paymentcontract "github.com/dujiao-next/internal/modules/payment/contract"
+	paymentdomain "github.com/dujiao-next/internal/modules/payment/domain"
+	promotiondomain "github.com/dujiao-next/internal/modules/promotion/domain"
 	settingsapp "github.com/dujiao-next/internal/modules/settings/application"
-
+	"github.com/dujiao-next/internal/shared/money"
 	"github.com/shopspring/decimal"
 )
 
@@ -31,14 +36,47 @@ func calculatePaymentAmounts(baseAmount, feeRate, fixedFee decimal.Decimal, cust
 	return baseAmount, feeAmount, constants.PaymentFeePolicyMerchantAbsorbed
 }
 
-// paymentCustomerFeeEnabled allows XorPay's explicit channel setting without changing other providers.
+// Only channels supporting a per-channel override can opt out of the global fee policy.
 func paymentCustomerFeeEnabled(channel *paymentdomain.PaymentChannel, fallback bool) bool {
-	if channel.ProviderType == constants.PaymentProviderXorpay {
+	if channel.ProviderType == constants.PaymentProviderXorpay ||
+		(channel.ProviderType == constants.PaymentProviderEpay && channel.ChannelType == constants.PaymentChannelTypeAlipay) {
 		if enabled, ok := channel.ConfigJSON["customer_fee_enabled"].(bool); ok {
 			return enabled
 		}
 	}
 	return fallback
+}
+
+// The caller supplies a private copy of an order channel, never a recharge channel.
+func usePersonalAlipayRate(ch *paymentdomain.PaymentChannel, fallback bool) bool {
+	return ch.ChannelType == constants.PaymentChannelTypeAlipay && paymentCustomerFeeEnabled(ch, fallback)
+}
+
+func applyPersonalAlipayRate(ch *paymentdomain.PaymentChannel, bp *int) error {
+	if bp == nil {
+		return nil
+	}
+	if *bp < 0 || *bp > 10000 {
+		return ErrPaymentChannelConfigInvalid
+	}
+	ch.FeeRate = money.FromDecimal(decimal.New(int64(*bp), -2))
+	if *bp == 0 {
+		ch.FixedFee = money.FromDecimal(decimal.Zero)
+	}
+	return nil
+}
+
+// OrderMerchantFees reuses the actual channel policy and omits surcharges
+// that are paid by the customer. Channel secrets must not cross this boundary.
+func OrderMerchantFees(channels []paymentdomain.PaymentChannel, fallback bool) []promotiondomain.MerchantFee {
+	var fees []promotiondomain.MerchantFee
+	for _, ch := range channels {
+		if !ch.IsActive || !matchesChannelPaymentType(ch, constants.PaymentTypeOrder) || paymentCustomerFeeEnabled(&ch, fallback) {
+			continue
+		}
+		fees = append(fees, promotiondomain.MerchantFee{ChannelID: ch.ID, Rate: ch.FeeRate.Decimal, Fixed: ch.FixedFee.Decimal})
+	}
+	return fees
 }
 
 func calculateChannelPaymentAmounts(baseAmount decimal.Decimal, channel *paymentdomain.PaymentChannel, fallback bool) (decimal.Decimal, decimal.Decimal, string) {
@@ -263,4 +301,68 @@ func buildOrderSubject(order *orderdomain.Order) string {
 		return ""
 	}
 	return strings.TrimSpace(order.OrderNo)
+}
+
+// Domain separate from all other uses of the shop secret. A quote is bound to
+// the exact order, payment split and channel. No merchant credentials leave Go.
+func (s *PaymentService) signXRPayReview(order *orderdomain.Order, q paymentdomain.XRPayReview, net decimal.Decimal, ms int64) string {
+	mac := hmac.New(sha256.New, s.xrpayReviewKey)
+	fmt.Fprintf(mac, "shop/xrpay/review/1\n%d\n%d\n%s\n%d\n%t\n%s\n%s\n%s\n%d", order.ID, order.UserID, q.OrderNo, q.ChannelID, q.UseBalance, order.TotalAmount.Decimal.StringFixed(2), net.StringFixed(2), q.Amount, ms)
+	return strconv.FormatInt(ms, 10) + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}
+
+// Read the wallet using the payment transaction before authorization or debit.
+// ApplyWalletBalance and the actual amount are checked again before issuing.
+func (s *PaymentService) reviewXRPay(tx paymentcontract.Transaction, order *orderdomain.Order, ch *paymentdomain.PaymentChannel, input CreatePaymentInput, customerFee bool, now time.Time) (*paymentdomain.XRPayReview, decimal.Decimal, error) {
+	total := order.TotalAmount.Decimal.Round(2)
+	net := total
+	if input.UseBalance && order.UserID != 0 && s.walletSvc != nil {
+		reserved := order.WalletPaidAmount.Decimal.Round(2)
+		if reserved.IsPositive() {
+			net = total.Sub(reserved)
+		} else {
+			account, err := tx.Wallets().Wallets().GetAccountByUserIDForUpdate(order.UserID)
+			if err != nil {
+				return nil, decimal.Zero, err
+			}
+			if account != nil && account.Balance.Decimal.IsPositive() {
+				net = total.Sub(account.Balance.Decimal.Round(2))
+			}
+		}
+	}
+	net = normalizeOrderAmount(net)
+	if !net.IsPositive() {
+		// A newly sufficient balance must not silently convert an Alipay
+		// confirmation into a full wallet purchase.
+		if input.XRPayToken != "" {
+			return nil, decimal.Zero, ErrPaymentAmountMismatch
+		}
+		return nil, decimal.Zero, nil
+	}
+	if err := validatePaymentCurrencyForChannel(order.Currency, ch); err != nil {
+		return nil, decimal.Zero, err
+	}
+	if err := validatePaymentAmountForChannel(net, ch); err != nil {
+		return nil, decimal.Zero, err
+	}
+	due, fee, _ := calculateChannelPaymentAmounts(net, ch, customerFee)
+	if !due.IsPositive() || len(s.xrpayReviewKey) == 0 {
+		return nil, decimal.Zero, ErrPaymentChannelConfigInvalid
+	}
+	q := paymentdomain.XRPayReview{OrderNo: order.OrderNo, ChannelID: ch.ID, UseBalance: input.UseBalance, Amount: due.StringFixed(2)}
+	if paymentCustomerFeeEnabled(ch, customerFee) && (ch.FeeRate.Decimal.IsPositive() || fee.IsPositive()) {
+		q.BaseAmount = net.StringFixed(2)
+		q.FeeRate = ch.FeeRate.Decimal.StringFixed(2)
+		q.FeeAmount = fee.StringFixed(2)
+	}
+	if stamp, _, ok := strings.Cut(input.XRPayToken, "."); ok && len(input.XRPayToken) <= 96 {
+		ms, err := strconv.ParseInt(stamp, 10, 64)
+		issued := time.UnixMilli(ms)
+		if err == nil && !issued.After(now.Add(-3*time.Second)) && issued.After(now.Add(-15*time.Minute)) &&
+			hmac.Equal([]byte(input.XRPayToken), []byte(s.signXRPayReview(order, q, net, ms))) {
+			return nil, due, nil
+		}
+	}
+	q.Token = s.signXRPayReview(order, q, net, now.UnixMilli())
+	return &q, due, nil
 }

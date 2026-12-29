@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useAdminAuthStore } from '@/stores/auth'
 import { onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -20,6 +21,7 @@ import PaymentChannelModal from './components/PaymentChannelModal.vue'
 import ComplianceGuardWrapper from '@/components/ComplianceGuardWrapper.vue'
 import { notifyError, notifySuccess } from '@/utils/notify'
 
+const auth = useAdminAuthStore()
 const loading = ref(true)
 const { refreshing, refreshList } = useListRefresh()
 const channels = ref<AdminPaymentChannel[]>([])
@@ -72,7 +74,9 @@ const saveFeeConfig = async () => {
   }
 }
 
+let listSequence = 0
 const fetchChannels = async (page = 1, options: ListFetchOptions = {}) => {
+  const request = ++listSequence
   if (!options.preserveRows) loading.value = true
   try {
     const response = await adminAPI.getPaymentChannels({
@@ -81,12 +85,16 @@ const fetchChannels = async (page = 1, options: ListFetchOptions = {}) => {
       provider_type: normalizeFilterValue(filters.providerType) || undefined,
       channel_type: normalizeFilterValue(filters.channelType) || undefined,
     })
+    if (request !== listSequence) return false
     channels.value = response.data.data || []
     pagination.value = response.data.pagination || pagination.value
+    return true
   } catch (error) {
+    if (request !== listSequence) return false
     if (!options.preserveRows) channels.value = []
+    return false
   } finally {
-    if (!options.preserveRows) loading.value = false
+    if (request === listSequence) loading.value = false
   }
 }
 
@@ -247,6 +255,7 @@ const openCreateModal = () => {
 }
 
 const openEditModal = (channel: AdminPaymentChannel) => {
+  if (!auth.hasPermission('PUT:/admin/payment-channels/:id')) return
   editingId.value = channel.id
   showModal.value = true
 }
@@ -263,6 +272,7 @@ const handleDelete = async (channel: AdminPaymentChannel) => {
 }
 
 const openEditById = async (rawId: unknown) => {
+  if (!auth.hasPermission('PUT:/admin/payment-channels/:id')) return
   const id = Number(rawId)
   if (!Number.isFinite(id) || id <= 0) return
   editingId.value = id
@@ -290,7 +300,7 @@ watch(
   <div class="space-y-6">
     <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <h1 class="text-2xl font-semibold">{{ t('admin.paymentChannels.title') }}</h1>
-      <Button class="w-full gap-2 sm:w-auto" @click="openCreateModal">
+      <Button class="w-full gap-2 sm:w-auto" :disabled="!auth.hasPermission('POST:/admin/payment-channels')" @click="openCreateModal">
         <span>{{ t('admin.paymentChannels.create') }}</span>
       </Button>
     </div>
@@ -306,17 +316,17 @@ watch(
             <Label for="customer-fee-enabled">{{ t('admin.paymentChannels.feePolicy.customerFee') }}</Label>
             <p class="mt-1 text-xs text-muted-foreground">{{ t('admin.paymentChannels.feePolicy.customerFeeTip') }}</p>
           </div>
-          <Switch id="customer-fee-enabled" v-model="feeConfig.customer_fee_enabled" />
+          <Switch id="customer-fee-enabled" :disabled="!auth.hasPermission('PUT:/admin/settings')" v-model="feeConfig.customer_fee_enabled" />
         </div>
         <div class="flex items-start justify-between gap-4 border-t border-border pt-4">
           <div>
             <Label for="reuse-legacy-fee-payment">{{ t('admin.paymentChannels.feePolicy.reuseLegacy') }}</Label>
             <p class="mt-1 text-xs text-muted-foreground">{{ t('admin.paymentChannels.feePolicy.reuseLegacyTip') }}</p>
           </div>
-          <Switch id="reuse-legacy-fee-payment" v-model="feeConfig.reuse_legacy_order_fee_payment" />
+          <Switch id="reuse-legacy-fee-payment" :disabled="!auth.hasPermission('PUT:/admin/settings')" v-model="feeConfig.reuse_legacy_order_fee_payment" />
         </div>
         <div class="flex justify-end border-t border-border pt-4">
-          <Button :disabled="feeConfigSaving" @click="saveFeeConfig">
+          <Button :disabled="!auth.hasPermission('PUT:/admin/settings') || feeConfigSaving" @click="saveFeeConfig">
             {{ feeConfigSaving ? t('admin.settings.actions.saving') : t('admin.settings.actions.save') }}
           </Button>
         </div>
@@ -428,10 +438,10 @@ watch(
             <TableCell class="min-w-[120px] px-6 py-4 text-xs text-muted-foreground">{{ channel.sort_order }}</TableCell>
             <TableCell class="min-w-[160px] px-6 py-4 text-right">
               <div class="flex flex-wrap items-center justify-end gap-2">
-                <Button size="sm" variant="outline" @click="openEditModal(channel)">
+                <Button size="sm" variant="outline" :disabled="!auth.hasPermission('PUT:/admin/payment-channels/:id')" @click="openEditModal(channel)">
                   {{ t('admin.common.edit') }}
                 </Button>
-                <Button size="sm" variant="destructive" @click="handleDelete(channel)">
+                <Button size="sm" variant="destructive" :disabled="!auth.hasPermission('DELETE:/admin/payment-channels/:id')" @click="handleDelete(channel)">
                   {{ t('admin.common.delete') }}
                 </Button>
               </div>

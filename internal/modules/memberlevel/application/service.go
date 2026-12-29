@@ -227,41 +227,40 @@ func (s *Service) DeleteLevelPrice(id uint) error {
 // ResolveMemberPrice 解析会员价
 // 优先级：SKU级固定价 > 商品级固定价 > 当前售价；不再按等级折扣率计算。
 // 返回会员价和会员优惠金额
-func (s *Service) ResolveMemberPrice(levelID, productID, skuID uint, basePrice decimal.Decimal) (memberPrice decimal.Decimal, memberDiscount decimal.Decimal) {
+func (s *Service) ResolveMemberPrice(levelID, productID, skuID uint, basePrice decimal.Decimal) (decimal.Decimal, decimal.Decimal) {
+	price, err := s.ResolveMemberPriceChecked(levelID, productID, skuID, basePrice)
+	if err != nil {
+		return basePrice, decimal.Zero
+	}
+	return price, basePrice.Sub(price).Round(2)
+}
+
+// ResolveMemberPriceChecked differentiates missing overrides from failed reads.
+// Checkout must never charge the public fallback on a membership lookup error.
+func (s *Service) ResolveMemberPriceChecked(levelID, productID, skuID uint, basePrice decimal.Decimal) (decimal.Decimal, error) {
 	if levelID == 0 {
-		return basePrice, decimal.Zero
+		return basePrice, nil
 	}
-
-	// 检查会员等级是否启用，停用的等级不享受任何优惠
 	level, err := s.levelRepo.GetByID(levelID)
-	if err != nil || level == nil || !level.IsActive {
-		return basePrice, decimal.Zero
+	if err != nil {
+		return decimal.Zero, err
 	}
-
-	// 查找 SKU 级覆盖
-	if skuID > 0 {
-		skuPrice, err := s.priceRepo.GetByLevelAndProductAndSKU(levelID, productID, skuID)
-		if err == nil && skuPrice != nil && skuPrice.PriceAmount.Decimal.GreaterThan(decimal.Zero) {
-			mp := skuPrice.PriceAmount.Decimal.Round(2)
-			if mp.LessThan(basePrice) {
-				return mp, basePrice.Sub(mp).Round(2)
-			}
-			return basePrice, decimal.Zero
+	if level == nil || !level.IsActive {
+		return basePrice, nil
+	}
+	for _, scope := range []uint{skuID, 0} {
+		row, err := s.priceRepo.GetByLevelAndProductAndSKU(levelID, productID, scope)
+		if err != nil {
+			return decimal.Zero, err
+		}
+		if row != nil && row.PriceAmount.Decimal.IsPositive() {
+			return decimal.Min(basePrice, row.PriceAmount.Decimal.Round(2)), nil
+		}
+		if scope == 0 {
+			break
 		}
 	}
-
-	// 查找商品级覆盖
-	productPrice, err := s.priceRepo.GetByLevelAndProductAndSKU(levelID, productID, 0)
-	if err == nil && productPrice != nil && productPrice.PriceAmount.Decimal.GreaterThan(decimal.Zero) {
-		mp := productPrice.PriceAmount.Decimal.Round(2)
-		if mp.LessThan(basePrice) {
-			return mp, basePrice.Sub(mp).Round(2)
-		}
-		return basePrice, decimal.Zero
-	}
-
-	// Unconfigured products retain the current public price, including better public offers.
-	return basePrice, decimal.Zero
+	return basePrice, nil
 }
 
 // ResolveMemberPriceForProducts 批量解析会员价（用于商品列表）

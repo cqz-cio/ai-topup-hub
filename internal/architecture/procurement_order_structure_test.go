@@ -70,8 +70,12 @@ func TestProcurementUsesCompleteVerticalLayout(t *testing.T) {
 			"rollbackLocalOrderOnProcurementFailure", "notifyProcurementFailure", "handleSubmitFailure",
 			"isRetryableErrorCode", "parseRetryIntervals", "requiresSingleSubmission", "markSubmissionUnknown",
 		},
-		"callback.go": {"HandleUpstreamCallback", "createUpstreamFulfillment", "isUpstreamTransitionAllowed"},
-		"poll.go":     {"PollUpstreamStatus", "requeuePoll", "SyncAcceptedOrders", "mapProcurementUpstreamStatus", "getReferencedUpstreamOrder"},
+		"callback.go": {
+			"rewriteWithOrderSource", "sameSupplierOrder",
+			"HandleUpstreamCallback", "createUpstreamFulfillment", "isUpstreamTransitionAllowed"},
+		"poll.go": {
+			"readSupplierOrder",
+			"PollUpstreamStatus", "requeuePoll", "SyncAcceptedOrders", "mapProcurementUpstreamStatus", "getReferencedUpstreamOrder"},
 		"query.go": {
 			"GetByID", "GetByLocalOrderNo", "List", "StatsByStatus", "FillParentOrderNo", "fillParentOrderNos",
 			"applyProcurementLocalRefundedAmountFallback", "shouldSyncUpstreamRefundStatus",

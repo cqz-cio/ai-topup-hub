@@ -1,7 +1,11 @@
 <template>
   <PetShowroom v-if="showroomOpen" :locale="app.locale" @close="closeShowroom" />
-  <aside ref="widget" class="support-widget" :style="{ ...widgetStyle, '--pet-scale': petScale }" :data-resting="resting" :data-open="open" :data-moved="!!widgetStyle" :data-dragging="dragging" :data-panel-overlap="panelOverlap" @keydown.esc.stop.prevent="escape">
-    <section v-if="open" id="pi-support-window" ref="panel" class="support-window" :style="panelStyle" role="dialog" :aria-labelledby="'pi-support-title'" :aria-busy="busy">
+  <Teleport :to="articleSupportDock || 'body'" :disabled="!compactArticle || !articleSupportDock">
+  <aside v-if="!compactArticle || articleSupportDock" ref="widget" class="support-widget" :data-compact="compactArticle || undefined" :style="compactArticle ? undefined : { ...widgetStyle, '--pet-scale': petScale }" :data-resting="resting" :data-open="open" :data-moved="!!widgetStyle" :data-dragging="dragging" :data-panel-overlap="panelOverlap" @keydown.esc.stop.prevent="escape">
+    <button v-if="compactArticle" ref="compactLauncher" class="article-support-button" type="button" :aria-label="open ? copy.close : copy.open" :aria-expanded="open" aria-controls="pi-support-window" @click="toggle">
+      <MessageCircle :size="16" aria-hidden="true" />{{ app.locale === 'en-US' ? 'Support' : '客服' }}
+    </button>
+    <section v-if="open" id="pi-support-window" ref="panel" class="support-window" :style="compactArticle ? undefined : panelStyle" role="dialog" :aria-labelledby="'pi-support-title'" :aria-busy="busy">
       <header class="support-header">
         <img :src="avatar" width="133" height="160" alt="" class="support-avatar" />
         <div class="support-identity"><h2 id="pi-support-title">{{ copy.name }}</h2><span>{{ copy.subtitle }}</span></div>
@@ -32,6 +36,7 @@
         <span v-if="copyStatus" class="support-copy-status" role="status">{{ copyStatus }}</span>
       </section>
     </section>
+    <template v-if="!compactArticle">
     <div v-if="open || greetingVisible || reaction || quote" ref="speechElement" class="support-speech" :style="speechStyle" :data-side="speechSide" aria-hidden="true">{{ speech }}<small v-if="quote && !busy && !reaction" class="support-quote-label">{{ quote.label }}</small></div>
     <button ref="launcher" class="support-launcher" type="button" :aria-label="petCopy.play" :title="petCopy.hint" :aria-expanded="open" aria-controls="pi-support-window" @click="activate" @dblclick.prevent="doublePlay" @contextmenu.prevent="showMenu" @pointerdown="pointerKind = $event.pointerType; pointerDown($event)" @pointermove="movePet" @pointerleave="look = undefined" @pointerup="finish" @pointercancel="finish" @lostpointercapture="finish" @dragstart.prevent>
       <SupportPet :action="action" :sequence="sequence" :tilt="tilt" :look="look" :resting="showroomOpen || (resting && !busy)" :engaged="open || menuOpen || !!quote" :dragging="dragging" @phase="phase = $event" />
@@ -51,12 +56,17 @@
       <button class="support-pet-setting" type="button" :aria-pressed="resting" @click="resting = !resting; animate('idle')"><Moon :size="14" />{{ resting ? petCopy.wake : petCopy.rest }}</button>
       <button class="support-pet-setting" type="button" @click="resetPosition(); hideMenu()"><RotateCcw :size="14" />{{ petCopy.reset }}</button>
     </section>
+    </template>
   </aside>
+  </Teleport>
 </template>
 
 <script setup lang="ts">
 import { defineAsyncComponent, computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
+import { shopSupportContactsEvent } from './openShopSupport'
+import { useMediaQuery } from '@vueuse/core'
+import { articleSupportDock } from './articleSupportDock'
 import { ExternalLink, Minus, X, MessageCircle, Ellipsis, Moon, RotateCcw, Maximize2 } from 'lucide-vue-next'
 import { useAppStore } from '../../stores/app'
 import SupportPet from './SupportPet.vue'
@@ -76,6 +86,9 @@ import { askSupport, agentCopy, agentError, getSupportMode, type SupportMode } f
 const supportMode = ref<SupportMode>('unknown')
 const app = useAppStore(), copy = computed(() => ({ ...getSupportCopy(app.locale), ...agentCopy(app.locale, supportMode.value), name: app.locale === 'en-US' ? 'Pi' : app.locale === 'zh-TW' ? '派總' : '派总' }))
 const route = useRoute()
+const narrowViewport = useMediaQuery('(max-width: 767px)')
+const compactArticle = computed(() => narrowViewport.value && route.name === 'blog-detail')
+const compactLauncher = ref<HTMLButtonElement>()
 const open = ref(false), busy = ref(false), input = ref(''), contactsOpen = ref(false), showTopics = ref(false), copyStatus = ref('')
 const launcher = ref<HTMLButtonElement>(), closeButton = ref<HTMLButtonElement>(), inputElement = ref<HTMLInputElement>(), body = ref<HTMLElement>()
 const widget = ref<HTMLElement>(), panel = ref<HTMLElement>(), speechElement = ref<HTMLElement>()
@@ -88,7 +101,11 @@ let request: AbortController | undefined, generation = 0
 let modeRequest: AbortController | undefined
 const speech = computed(() => busy.value ? copy.value.think : reaction.value || quote.value?.text || (phase.value === 'reply' ? copy.value.reply : phase.value === 'wave' ? copy.value.greeting : copy.value.idle))
 function animate(next: PetAction) { action.value = next; sequence.value++ }
-function close() { open.value = false; contactsOpen.value = false; nextTick(() => launcher.value?.focus({ preventScroll: true })) }
+function close() {
+  open.value = false
+  contactsOpen.value = false
+  nextTick(() => (compactArticle.value ? compactLauncher.value : launcher.value)?.focus({ preventScroll: true }))
+}
 function escape() { if (menuOpen.value) { hideMenu(); return }; if (contactsOpen.value) contactsOpen.value = false; else close() }
 const sizes = ['small', 'normal', 'large'] as const
 const size = ref<PetSize>('normal'), resting = ref(false), menuOpen = ref(false), reaction = ref('')
@@ -114,6 +131,7 @@ function mayChatter() {
 }
 function scheduleQuote() {
   clearTimeout(quoteTimer)
+  if (compactArticle.value) return
   if (document.hidden || !document.hasFocus() || resting.value || open.value || busy.value || dragging.value || menuOpen.value || showroomOpen.value) return
   quoteTimer = setTimeout(() => { if (mayChatter()) sayQuote(false); scheduleQuote() }, petQuoteDelay())
 }
@@ -130,6 +148,15 @@ function resetChatter() {
   scheduleQuote()
 }
 watch([open, busy, resting, dragging, menuOpen, showroomOpen], resetChatter)
+watch([compactArticle, () => route.path], ([compact], [previouslyCompact]) => {
+  if (!compact && !previouslyCompact) return
+  open.value = false
+  contactsOpen.value = false
+  menuOpen.value = false
+  showroomOpen.value = false
+  clearQuote()
+  scheduleQuote()
+})
 watch(() => app.locale, () => { clearQuote(); scheduleQuote() })
 onMounted(() => {
   document.addEventListener('visibilitychange', resetChatter)
@@ -194,6 +221,14 @@ onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', suspendInteraction)
   window.visualViewport?.removeEventListener('resize', viewportChanged)
 })
+function showStoreContacts(event: Event) {
+  event.preventDefault()
+  if (!open.value) void toggle()
+  contactsOpen.value = true
+  void nextTick(() => panel.value?.querySelector<HTMLButtonElement>('.support-contact-heading button')?.focus({ preventScroll: true }))
+}
+onMounted(() => window.addEventListener(shopSupportContactsEvent, showStoreContacts))
+onBeforeUnmount(() => window.removeEventListener(shopSupportContactsEvent, showStoreContacts))
 async function toggle() {
   menuOpen.value = false; clearTimeout(clickTimer)
   if (open.value) { close(); return }
@@ -201,7 +236,7 @@ async function toggle() {
   void refreshMode()
   if (!busy.value) animate('wave')
   await nextTick()
-  if (matchMedia('(pointer: fine)').matches) inputElement.value?.focus({ preventScroll: true })
+  if (!compactArticle.value && matchMedia('(pointer: fine)').matches) inputElement.value?.focus({ preventScroll: true })
   else closeButton.value?.focus({ preventScroll: true })
   scrollMessages()
 }
@@ -255,6 +290,87 @@ async function copyContact(value: string) {
   try { await navigator.clipboard.writeText(value); copyStatus.value = copy.value.copied }
   catch { copyStatus.value = copy.value.copyFailed }
 }
+// Default mobile position only. Do not write automatic offsets to the user's pet settings.
+let avoidTimer = 0
+let contentObserver: MutationObserver | undefined
+let sizeObserver: ResizeObserver | undefined
+function avoidActions() {
+  const el = widget.value
+  if (!el) return
+  if (compactArticle.value || widgetStyle.value || dragging.value || open.value || menuOpen.value ||
+      showroomOpen.value || !matchMedia('(max-width: 767px)').matches) {
+    el.removeAttribute('data-tight')
+    el.removeAttribute('data-avoiding')
+    el.style.removeProperty('translate')
+    return
+  }
+  const main = document.querySelector('main')
+  if (!main) return
+  const x = el.offsetLeft, y = el.offsetTop, w = el.offsetWidth, h = el.offsetHeight
+  const top = Math.max(8, document.querySelector('.brand-navbar')?.getBoundingClientRect().bottom || 0)
+  const controls = Array.from(main.querySelectorAll('a[href],button,input,textarea,select,[role="button"],[role="combobox"],[role="tab"],[data-sale-protected]'))
+    .map(item => item.getBoundingClientRect())
+    .filter(r => r.width && r.height && r.bottom > top && r.top < y + h)
+  const occupied = [launcher.value, el.querySelector<HTMLElement>('.support-pet-tools')].some(part => {
+    if (!part) return false
+    const left = x + part.offsetLeft, upper = y + part.offsetTop
+    return controls.some(r => r.right > left && r.left < left + part.offsetWidth &&
+      r.bottom > upper && r.top < upper + part.offsetHeight)
+  })
+  el.toggleAttribute('data-avoiding', occupied)
+  if (!occupied) {
+    el.removeAttribute('data-tight')
+    el.style.removeProperty('translate')
+    return
+  }
+  for (const heading of main.querySelectorAll('h1,h2')) controls.push(heading.getBoundingClientRect())
+  // Preserve the corner if it is free. Prefer the same side, then the other edge.
+  function find(height: number) {
+    for (const left of [x, 12]) {
+      const obstacles = controls.filter(r => r.right > left && r.left < left + w)
+      let bottom = y + h
+      for (;;) {
+        const overlap = obstacles.find(r => r.top < bottom + 4 && r.bottom > bottom - height - 4)
+        if (!overlap) break
+        bottom = Math.floor(overlap.top) - 4
+      }
+      if (bottom - height >= top) return [left - x, bottom - y - h]
+    }
+  }
+  const full = find(h)
+  const offset = full || find(54)
+  el.toggleAttribute('data-tight', !full)
+  if (offset && (offset[0] || offset[1])) el.style.translate = offset[0] + 'px ' + offset[1] + 'px'
+  else el.style.removeProperty('translate')
+}
+function scheduleAvoidance() {
+  if (avoidTimer || (!matchMedia('(max-width: 767px)').matches && !widget.value?.hasAttribute('data-avoiding'))) return
+  avoidTimer = window.setTimeout(() => { avoidTimer = 0; avoidActions() }, 80)
+}
+watch([open, menuOpen, showroomOpen, compactArticle, widgetStyle, dragging, size, () => route.fullPath], () => {
+  widget.value?.removeAttribute('data-tight')
+  widget.value?.removeAttribute('data-avoiding')
+  avoidActions()
+}, { flush: 'post' })
+onMounted(() => {
+  const main = document.querySelector('main')
+  if (main) {
+    contentObserver = new MutationObserver(scheduleAvoidance)
+    contentObserver.observe(main, { childList: true, subtree: true })
+    sizeObserver = new ResizeObserver(scheduleAvoidance)
+    sizeObserver.observe(main)
+  }
+  window.addEventListener('resize', scheduleAvoidance)
+  window.addEventListener('scroll', scheduleAvoidance, { passive: true, capture: true })
+  scheduleAvoidance()
+})
+onBeforeUnmount(() => {
+  clearTimeout(avoidTimer)
+  contentObserver?.disconnect()
+  sizeObserver?.disconnect()
+  window.removeEventListener('resize', scheduleAvoidance)
+  window.removeEventListener('scroll', scheduleAvoidance, true)
+})
 onMounted(() => { greetingTimer = setTimeout(() => { greetingVisible.value = false }, 8000) })
 function resetConversation() { generation++; request?.abort(); busy.value = false; conversationId = crypto.randomUUID(); messages.value = []; input.value = ''; showTopics.value = false; contactsOpen.value = false; animate('idle') }
 watch(() => app.locale, resetConversation)
@@ -357,4 +473,20 @@ onBeforeUnmount(() => { generation++; request?.abort(); modeRequest?.abort(); cl
 .support-widget[data-panel-overlap="true"] .support-pet-tools, .support-widget[data-panel-overlap="true"] .support-sleep { visibility: hidden; }
 @media (max-height: 570px) { .support-widget[data-open="true"] .support-pet-tools, .support-widget[data-open="true"] .support-sleep { visibility: hidden; } }
 @media (pointer: coarse) { .support-pet-tools button, .support-pet-menu button { min-height: 44px; }.support-launcher { bottom: 53px; }.support-widget { height: calc(144px * var(--pet-scale, 1) + 55px); } }
+.support-widget[data-compact] { display: contents; }
+.support-widget[data-compact] .article-support-button {
+  grid-column: 2; grid-row: 1; justify-self: end; display: inline-flex; align-items: center; gap: 6px;
+  min-height: 44px; padding: 0 12px; border: 1px solid var(--sp-line); border-radius: 22px;
+  background: var(--sp-paper); color: var(--sp-accent); font-size: 13px; font-weight: 600;
+}
+.support-widget[data-compact][data-open="true"] .support-window {
+  grid-column: 1 / -1; grid-row: 2; position: relative; inset: auto; width: 100%; min-width: 0; max-width: none;
+  height: clamp(280px, calc(100dvh - 13rem - env(safe-area-inset-bottom, 0px)), 460px); max-height: none; margin: 0;
+}
+.support-widget[data-compact] .support-header .support-icon { min-width: 44px; min-height: 44px; }
+/* Transparent space must never consume taps. Keep chat and settings usable in tight gaps. */
+.support-widget:not([data-compact]) { pointer-events: none; }
+.support-widget > :is(.support-launcher, .support-pet-tools, .support-pet-menu, .support-window) { pointer-events: auto; }
+.support-widget[data-avoiding] > .support-speech { visibility: hidden; }
+.support-widget[data-tight] > :is(.support-launcher, .support-ground, .support-speech, .support-sleep) { visibility: hidden; }
 </style>

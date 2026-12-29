@@ -1,4 +1,26 @@
 {
+  "timedOffer": {
+    "left": "Ends in",
+    "day": "d",
+    "save": "Save",
+    "public": "Sale price",
+    "member": "Member sale",
+    "personal": "Personal sale",
+    "unavailable": "Price unavailable",
+    "changed": "Prices changed. Please review your order again."
+  },
+  "walletConfirmation": {
+    "title": "Confirm wallet payment",
+    "description": "Order {order} will use {amount} {currency} from your wallet.",
+    "start": "Start verification",
+    "email": "Enter the six-digit code we sent to your account email.",
+    "totp": "Enter the current six-digit code from your authenticator.",
+    "code": "Verification code",
+    "pay": "Confirm payment",
+    "cancel": "Cancel",
+    "cancelled": "Wallet payment cancelled",
+    "logoutAll": "Sign out of all devices"
+  },
   "deliveryAccess": {
     "protected": "Delivery content is protected",
     "description": "View your codes and instructions after order access is verified. Keep them private.",
@@ -118,9 +140,10 @@
     "productCount": "{count} products",
     "searchResults": "Search results",
     "heroEyebrow": "MAKE EVERY DAY A LITTLE SMARTER",
-    "heroTitle": "ChatGPT, Grok, Gemini and more.",
-    "heroAccent": "AI subscriptions made simple.",
-    "heroDescription": "Choose your service and plan, then pay online. Collect your account or license key here once payment is confirmed.",
+    "resellerHero": {"heroTitle": "ChatGPT, Grok, Gemini and more.", "heroAccent": "AI subscriptions made simple.", "heroDescription": "Choose your service and plan, then pay online. Collect your account or license key here once payment is confirmed."},
+    "heroTitle": "ChatGPT subscription codes.",
+    "heroAccent": "Choose your plan.",
+    "heroDescription": "Check your current plan before choosing Plus, Pro or Go. After payment, get the code from your order and follow the redemption instructions.",
     "browse": "Explore products",
     "lookupAction": "Track order · Collect keys",
     "flowTitle": "A clear path from purchase to delivery.",
@@ -1404,6 +1427,10 @@
     "memberPurchase": "Login to buy",
     "guestEmailPlaceholder": "Email (for order lookup)",
     "guestPasswordPlaceholder": "Order password",
+    "guestContactHint": {
+      "email": "Enter an email address where we can reach you",
+      "password": "and set a password to look up your order."
+    },
     "guestInstructions": {
       "title": "Fill Instructions:",
       "email": "Email: Please provide an email address that can receive emails. After payment, we could send product information and contact you through this email.",
@@ -1444,7 +1471,9 @@
     "submitting": "Submitting...",
     "errors": {
       "emptyCart": "Your cart is empty",
-      "missingGuest": "Please enter email and order password",
+      "missingGuest": "Enter your checkout email and set an order password of at least 6 characters.",
+      "guestEmailRequired": "Enter your checkout email.",
+      "guestPasswordRequired": "Set an order password of at least 6 characters.",
       "guestPasswordTooShort": "Order password must be at least 6 characters",
       "loginOrGuest": "Please login or use guest checkout",
       "submitFailed": "Submit failed, please try again",

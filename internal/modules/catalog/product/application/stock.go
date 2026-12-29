@@ -12,8 +12,10 @@ import (
 // ApplyAutoStockCounts 聚合卡密自动发货库存信息并填充到商品中
 func (s *Service) ApplyAutoStockCounts(products []productdomain.Product) error {
 	var productIDs []uint
+	upstream := make(map[uint]bool)
 	for _, p := range products {
-		if p.FulfillmentType == constants.FulfillmentTypeAuto {
+		if p.FulfillmentType == constants.FulfillmentTypeAuto || p.FulfillmentType == constants.FulfillmentTypeUpstream {
+			upstream[p.ID] = p.FulfillmentType == constants.FulfillmentTypeUpstream
 			productIDs = append(productIDs, p.ID)
 		}
 	}
@@ -29,17 +31,23 @@ func (s *Service) ApplyAutoStockCounts(products []productdomain.Product) error {
 	// map[product_id]map[sku_id]map[status]total
 	stockMap := make(map[uint]map[uint]map[string]int64)
 	for _, count := range counts {
+		if count.Mapped != upstream[count.ProductID] {
+			continue
+		}
+		if count.Status == cardsecretdomain.StatusIssuing {
+			count.Status = cardsecretdomain.StatusReserved
+		}
 		if stockMap[count.ProductID] == nil {
 			stockMap[count.ProductID] = make(map[uint]map[string]int64)
 		}
 		if stockMap[count.ProductID][count.SKUID] == nil {
 			stockMap[count.ProductID][count.SKUID] = make(map[string]int64)
 		}
-		stockMap[count.ProductID][count.SKUID][count.Status] = count.Total
+		stockMap[count.ProductID][count.SKUID][count.Status] += count.Total
 	}
 
 	for i := range products {
-		if products[i].FulfillmentType != constants.FulfillmentTypeAuto {
+		if products[i].FulfillmentType != constants.FulfillmentTypeAuto && !upstream[products[i].ID] {
 			continue
 		}
 		pMap := stockMap[products[i].ID]

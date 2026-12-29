@@ -358,7 +358,8 @@ test('a blocked account does not follow the card to a new browser; unavailable c
   f.service.disable(f.card.id,false);
   f.store.run("UPDATE cards SET status='completed' WHERE id=?",f.card.id);
   await assert.rejects(f.service.preview(f.card.code,other),{code:'CARD_IN_USE'});
-  assert.equal((await f.service.recover(f.card.code,other)).state,'completed');
+  const used=await f.service.recover(f.card.code,other);
+  assert.equal(used.state,'used');assert.equal(used.credit_pending,true);
   f.store.run("UPDATE cards SET status='ready' WHERE id=?",f.card.id);
   const fresh=await f.service.preview(f.card.code,other);
   assert.equal(fresh.state,'preview');

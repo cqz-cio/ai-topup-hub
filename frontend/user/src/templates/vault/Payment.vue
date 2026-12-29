@@ -28,6 +28,7 @@
     </div>
 
     <!-- 结果视图 -->
+    <XRPayQueue v-else-if="payment.xrQueueView.value" :checkout="payment" />
     <PaymentResultPanel v-else-if="showResultView" :checkout="payment" />
 
     <!-- 过期 / 取消 -->
@@ -175,6 +176,7 @@ import { useI18n } from 'vue-i18n'
 import { AlertCircle } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import XRPayQueue from '../../components/payment/XRPayQueue.vue'
 import PaymentResultPanel from '../../components/payment/PaymentResultPanel.vue'
 import PaymentPageHeading from '../../components/payment/PaymentPageHeading.vue'
 import PaymentChannelSelector from '../../components/payment/PaymentChannelSelector.vue'

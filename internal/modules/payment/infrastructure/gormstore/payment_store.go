@@ -180,6 +180,10 @@ func (r *Store) ExpirePendingByOrderIDs(orderIDs []uint, expiredAt time.Time) (i
 // ListAdmin 管理端支付列表
 func (r *Store) ListAdmin(filter paymentcontract.ListFilter) ([]paymentdomain.Payment, int64, error) {
 	query := r.db.Model(&paymentdomain.Payment{}).Where("payments.deleted_at IS NULL")
+	if filter.XRPayReview {
+		query = query.Where("payments.id IN (?)", r.db.Model(&paymentdomain.XRPayCheck{}).
+			Select("payment_id").Where("payment_id > 0 AND issue <> ''"))
+	}
 
 	if filter.UserID != 0 {
 		query = query.
@@ -251,6 +255,20 @@ func (r *Store) ListAdmin(filter paymentcontract.ListFilter) ([]paymentdomain.Pa
 	if filter.Lightweight {
 		if err := r.fillPaymentDisplayChannelTypes(payments); err != nil {
 			return nil, 0, err
+		}
+	}
+	if filter.XRPayReview && len(payments) > 0 {
+		positions := make(map[uint]int, len(payments))
+		ids := make([]uint, len(payments))
+		for i, p := range payments {
+			ids[i], positions[p.ID] = p.ID, i
+		}
+		var checks []paymentdomain.XRPayCheck
+		if err := r.db.Select("payment_id", "issue").Where("payment_id IN ?", ids).Find(&checks).Error; err != nil {
+			return nil, 0, err
+		}
+		for _, check := range checks {
+			payments[positions[check.PaymentID]].XRPayIssue = check.Issue
 		}
 	}
 	return payments, total, nil

@@ -1,9 +1,11 @@
 <template>
-  <article class="catalog-card" :class="{ 'catalog-card-credits': credits }">
+  <article class="catalog-card" :class="{ 'catalog-card-credits': credits, 'has-sale': !!offer, fresh: !!arrivalWindow }">
     <RouterLink :to="path" class="product-image-link" :aria-label="t('shopUi.detailsLabel', { name: title })">
       <img v-if="image" :src="displayImage" v-bind="imageDimensions(displayImage)" :class="{ 'is-glass-cover': usingGlassCover }" :alt="title" :loading="priority ? 'eager' : 'lazy'" :fetchpriority="priority ? 'high' : 'auto'" decoding="async" @error="handleImageError" />
       <div v-else class="product-image-placeholder"><PackageOpen :size="36" aria-hidden="true" /></div>
       <span v-if="!credits" class="image-category">{{ category }}</span>
+      <NewArrivalTag v-if="arrivalWindow" />
+      <SaleTag v-if="offer"/>
     </RouterLink>
     <div class="product-body">
       <h3><RouterLink :to="path">{{ title }}</RouterLink></h3>
@@ -18,7 +20,8 @@
         <div><dt>{{ t('shopUi.purchaseMethod') }}</dt><dd>{{ t(purchaseType === 'member' ? 'shopUi.memberOnly' : 'shopUi.guestAvailable') }}</dd></div>
         <div><dt>{{ t('shopUi.usageWarranty') }}</dt><dd>{{ t('shopUi.checkDetails') }}</dd></div>
       </dl>
-      <div class="product-price"><strong>{{ price }}</strong><small v-if="multipleSkus">{{ t('shopUi.from') }}</small><span v-if="!contactFirst" class="stock-label" :class="{ 'is-out': !purchasable }">{{ stock }}</span></div>
+      <SaleStrip v-if="offer" :offer="offer" :saving="saving" />
+      <div class="product-price" :data-sale-protected="offer ? '' : undefined"><strong>{{ price }}</strong><del v-if="offer">{{ regular }}</del><small v-if="multipleSkus">{{ t('shopUi.from') }}</small><span v-if="!contactFirst" class="stock-label" :class="{ 'is-out': !purchasable }">{{ stock }}</span></div>
       <div class="product-actions">
         <ProductContactButton v-if="contactFirst" class="store-button is-primary" />
         <RouterLink v-else-if="purchasable" :to="path" class="store-button is-primary" :aria-label="t('shopUi.buyLabel', { name: title })">{{ t('shopUi.buy') }}<ArrowUpRight :size="14" aria-hidden="true" /></RouterLink>
@@ -34,6 +37,11 @@ import { computed, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ArrowUpRight, PackageOpen } from 'lucide-vue-next'
+import SaleTag from './SaleTag.vue'
+import SaleStrip from './SaleStrip.vue'
+import NewArrivalTag from './NewArrivalTag.vue'
+import { useLiveWindow } from '../../composables/useOfferExpiry'
+import type { DisplayWindow, TimedOffer } from '../../utils/timedOffer'
 import type { StorefrontDisplayDetails } from '../../data/storefrontCatalog'
 import { useAppStore } from '../../stores/app'
 import { getCatalogGlassCover } from '../../utils/catalogGlass'
@@ -50,6 +58,10 @@ const props = defineProps<{
   selectionIntro?: string
   fulfillmentType?: string
   purchaseType?: string
+  arrival?: DisplayWindow
+  offer?: TimedOffer
+  regular?: string
+  saving?: string
   price: string
   stock: string
   purchasable: boolean
@@ -60,6 +72,7 @@ const props = defineProps<{
 const emit = defineEmits<{ imageError: [] }>()
 const { t } = useI18n()
 const appStore = useAppStore()
+const arrivalWindow = useLiveWindow(() => props.arrival)
 const path = computed(() => `/products/${encodeURIComponent(props.slug)}`)
 const contactFirst = computed(() => isContactFirstProduct(props.slug))
 const glassCoverFailed = ref(false)
@@ -85,6 +98,9 @@ function handleImageError() {
 .catalog-card:hover { border-color: var(--ui-border-strong); box-shadow: var(--ui-shadow-soft); }
 .product-image-link { position: relative; display: block; aspect-ratio: 5/3; background: var(--ui-bg-soft); overflow: hidden; }
 .product-image-link img { display: block; height: 100%; width: 100%; object-fit: contain; object-position: center; }
+.catalog-card.fresh .image-category { top: auto; bottom: 6px; left: 11px; }
+.catalog-card:nth-child(3n+1) { --phase: -2.85s; }
+.catalog-card:nth-child(3n) { --phase: -4.6s; }
 .image-category { position: absolute; top: 10px; left: 10px; max-width: calc(100% - 20px); background: #ffffffed; color: #384338; padding: 4px 8px; border-radius: 5px; font-size: 10px; line-height: 1.5; overflow-wrap: anywhere; }
 .product-image-placeholder { height: 100%; display: flex; align-items: center; justify-content: center; color: var(--ui-text-muted); }
 .product-body { min-width: 0; padding: 18px; flex: 1; display: flex; flex-direction: column; }

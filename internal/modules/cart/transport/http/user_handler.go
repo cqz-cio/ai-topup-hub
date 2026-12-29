@@ -58,6 +58,8 @@ func (h *UserHandler) GetCart(c *gin.Context) {
 			ginutil.RespondError(c, response.CodeBadRequest, "error.product_not_available", nil)
 		case errors.Is(err, cartcontract.ErrFulfillmentInvalid):
 			ginutil.RespondError(c, response.CodeBadRequest, "error.fulfillment_invalid", nil)
+		case errors.Is(err, promotioncontract.ErrMarginUnsafe):
+			ginutil.RespondError(c, response.CodeBadRequest, "error.sale_unavailable", nil)
 		case errors.Is(err, promotioncontract.ErrInvalid):
 			ginutil.RespondError(c, response.CodeBadRequest, "error.promotion_invalid", nil)
 		default:

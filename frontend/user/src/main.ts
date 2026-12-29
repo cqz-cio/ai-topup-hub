@@ -1,6 +1,7 @@
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import { createHead, renderDOMHead } from '@unhead/vue/client'
+import { isNavigationFailure, NavigationFailureType } from 'vue-router'
 import './style.css'
 import App from './App.vue'
 import router, { warmupCommonRoutes } from './router'
@@ -65,6 +66,7 @@ Promise.all([
   document.documentElement.setAttribute('data-public-document-boot-failed', '')
 })
 
-void router.isReady().then(() => {
-    warmupCommonRoutes()
+void router.isReady().then(warmupCommonRoutes, error => {
+  // A guest opening a private URL leaves this document for the login check.
+  if (!isNavigationFailure(error, NavigationFailureType.aborted)) throw error
 })

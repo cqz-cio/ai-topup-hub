@@ -10,6 +10,9 @@ import (
 	"gorm.io/gorm"
 )
 
+// Converted receipts round once per purchase, including when quantity exceeds one.
+const orderItemCost = "COALESCE(order_items.cost_total, order_items.cost_price * order_items.quantity)"
+
 func dialectName(db *gorm.DB) string {
 	if db == nil || db.Dialector == nil {
 		return "sqlite"

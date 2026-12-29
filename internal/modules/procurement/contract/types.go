@@ -19,12 +19,20 @@ type ListFilter struct {
 	PageSize        int
 }
 
+type StatusStats struct {
+	Total                int64            `json:"total"`
+	ByStatus             map[string]int64 `json:"by_status"`
+	OldestManualReviewAt *time.Time       `json:"oldest_manual_review_at"`
+}
+
 type Fulfillment struct {
-	Type         string
-	Status       string
-	Payload      string
-	DeliveryData jsonmap.JSON
-	DeliveredAt  *time.Time
+	// SourceOrderPayload is read from the same supplier order to identify the site of each original card.
+	SourceOrderPayload string `json:"-"`
+	Type               string
+	Status             string
+	Payload            string
+	DeliveryData       jsonmap.JSON
+	DeliveredAt        *time.Time
 	// InstructionsOverride is trusted customer copy produced by our delivery
 	// adapter, never accepted from supplier JSON. Nil preserves existing orders.
 	InstructionsOverride jsonmap.JSON `json:"-"`
@@ -38,10 +46,12 @@ type CreateOrderRequest struct {
 	TraceID           string
 	CallbackURL       string
 	MaxAmount         string
+	MaxAmountCurrency string
 	Currency          string
 }
 
 type CreateOrderResult struct {
+	CNYRate      string
 	OK           bool
 	OrderID      uint
 	OrderNo      string
@@ -93,7 +103,7 @@ type UseCase interface {
 	GetByID(id uint) (*procurementdomain.Order, error)
 	GetByLocalOrderNo(localOrderNo string) (*procurementdomain.Order, error)
 	List(filter ListFilter) ([]procurementdomain.Order, int64, error)
-	StatsByStatus(filter ListFilter) (map[string]int64, error)
+	StatsByStatus(filter ListFilter) (StatusStats, error)
 	FillParentOrderNo(order *procurementdomain.Order)
 	RetryManual(id uint) error
 	CancelManual(id uint) error

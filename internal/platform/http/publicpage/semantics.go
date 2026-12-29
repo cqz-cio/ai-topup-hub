@@ -52,25 +52,49 @@ func contentImageDimensions(body string) string {
 	return out.String()
 }
 
-// Read questions from the same sanitized visible body. Only explicitly labelled
-// FAQ sections and paragraph-leading strong questions participate; ordinary
-// product headings must never become invented Q&A markup.
-func visibleFAQs(body string) []questionAnswer {
+// Match the storefront's publicSemantics.ts. Only articles use list items
+// and question subheadings. Keep the product paragraph convention intact.
+func visibleFAQs(body string, article bool) []questionAnswer {
 	root, err := htmlnode.Parse(strings.NewReader(body))
 	if err != nil {
 		return nil
 	}
 	var result []questionAnswer
 	seen := map[string]bool{}
-	active := false
+	var section byte
+	add := func(question, answer string) {
+		answer = strings.Join(strings.Fields(answer), " ")
+		if question == "" || answer == "" || seen[question] {
+			return
+		}
+		// Bold contact information and list labels are not questions.
+		if article && !isArticleQuestion(question) {
+			return
+		}
+		result = append(result, questionAnswer{question, answer})
+		seen[question] = true
+	}
 	var walk func(*htmlnode.Node)
 	walk = func(node *htmlnode.Node) {
 		if node.Type == htmlnode.ElementNode {
 			if len(node.Data) == 2 && node.Data[0] == 'h' && node.Data[1] >= '1' && node.Data[1] <= '6' {
 				label := nodeText(node)
-				active = strings.Contains(label, "常见问题") || strings.EqualFold(label, "FAQ")
+				switch {
+				case strings.Contains(label, "常见问题") || strings.EqualFold(label, "FAQ"):
+					section = node.Data[1]
+				case article && section != 0 && node.Data[1] > section && isArticleQuestion(label):
+					next := node.NextSibling
+					for next != nil && next.Type != htmlnode.ElementNode {
+						next = next.NextSibling
+					}
+					if next != nil && next.Data == "p" {
+						add(label, nodeText(next))
+					}
+				default:
+					section = 0
+				}
 			}
-			if active && node.Data == "p" {
+			if section != 0 && (node.Data == "p" || (article && node.Data == "li")) {
 				first := node.FirstChild
 				for first != nil && first.Type == htmlnode.TextNode && strings.TrimSpace(first.Data) == "" {
 					first = first.NextSibling
@@ -82,11 +106,7 @@ func visibleFAQs(body string) []questionAnswer {
 						answer.WriteString(nodeText(next))
 						answer.WriteByte(' ')
 					}
-					text := strings.Join(strings.Fields(answer.String()), " ")
-					if question != "" && text != "" && !seen[question] {
-						result = append(result, questionAnswer{question, text})
-						seen[question] = true
-					}
+					add(question, answer.String())
 				}
 			}
 		}
@@ -96,6 +116,10 @@ func visibleFAQs(body string) []questionAnswer {
 	}
 	walk(root)
 	return result
+}
+
+func isArticleQuestion(text string) bool {
+	return strings.HasSuffix(text, "？") || strings.HasSuffix(text, "?")
 }
 
 func nodeText(node *htmlnode.Node) string {
@@ -130,7 +154,7 @@ func documentSemantics(page Page, body, origin string) template.JS {
 		}
 		graph = append(graph, map[string]any{"@type": "BreadcrumbList", "itemListElement": items})
 	}
-	if faqs := visibleFAQs(body); len(faqs) > 0 {
+	if faqs := visibleFAQs(body, page.Kind == "article" || page.Kind == "notice"); len(faqs) > 0 {
 		items := make([]map[string]any, 0, len(faqs))
 		for _, faq := range faqs {
 			items = append(items, map[string]any{"@type": "Question", "name": faq.Question, "acceptedAnswer": map[string]string{"@type": "Answer", "text": faq.Answer}})

@@ -36,7 +36,7 @@ func setupUserAuthServiceChannelIdentityTest(t *testing.T) (*userauthapp.Service
 	userRepo := userstore.New(db)
 	identityRepo := externalidentitystore.New(db)
 
-	return userauthapp.NewService(&config.Config{}, userRepo, identityRepo, emailverificationstore.New(db), nil, nil, nil), db
+	return userauthapp.NewService(&config.Config{Security: config.SecurityConfig{VerificationHMACKey: fixtureVerificationKey}}, userRepo, identityRepo, emailverificationstore.New(db), nil, nil, nil), db
 }
 
 func TestResolveTelegramChannelIdentityReturnsBoundUser(t *testing.T) {
@@ -196,7 +196,7 @@ func TestBindTelegramChannelByEmailCodeRebindsPlaceholderIdentity(t *testing.T) 
 	verifyCode := &emailverificationdomain.Code{
 		Email:     targetUser.Email,
 		Purpose:   constants.VerifyPurposeTelegramBind,
-		Code:      "123456",
+		Code:      verificationFixture(t, targetUser.Email, constants.VerifyPurposeTelegramBind, "123456"),
 		ExpiresAt: now.Add(10 * time.Minute),
 		SentAt:    now,
 		CreatedAt: now,

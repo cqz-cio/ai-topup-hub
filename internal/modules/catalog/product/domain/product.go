@@ -42,6 +42,7 @@ type Product struct {
 	IsMapped             bool                `gorm:"not null;default:false;index" json:"is_mapped"`                       // 是否为对接商品
 	IsActive             bool                `gorm:"default:false;index" json:"is_active"`                                // 是否上架
 	SortOrder            int                 `gorm:"default:0;index" json:"sort_order"`                                   // 排序权重
+	FirstListedAt        *time.Time          `gorm:"->" json:"-"`                                                         // 首次上架时间，由数据库记录
 	CreatedAt            time.Time           `gorm:"index" json:"created_at"`                                             // 创建时间
 	UpdatedAt            time.Time           `json:"updated_at"`                                                          // 更新时间
 	DeletedAt            *time.Time          `gorm:"index" json:"-"`                                                      // 软删除时间

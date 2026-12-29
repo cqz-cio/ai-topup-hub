@@ -62,7 +62,7 @@ func TestRouteDomainFilesPreserveTrustBoundaries(t *testing.T) {
 				`giftcardtransport.RegisterUserRoutes(giftCardRedeem, userGiftCardHandler)`,
 				`wallettransport.RegisterUserRoutes(user, userWalletHandler)`,
 				`userauthtransport.RegisterUserProfileRoutes(user, userProfileHandler)`,
-				`userauthtransport.RegisterUserEmailRoutes(user.Group("", middleware.RateLimitMiddleware(redisClient, rule("user-email", protection.SendCodePerMinute), middleware.KeyByUserID)), userEmailHandler)`,
+				`userauthtransport.RegisterUserEmailRoutes(user.Group("", browsersession.ProtectFirstEmail(), middleware.RateLimitMiddleware(redisClient, rule("user-email", protection.SendCodePerMinute), middleware.KeyByUserID)), userEmailHandler)`,
 				`userauthtransport.RegisterUserVerifyAuthRoutes(sensitiveAuth, userVerifyHandler)`,
 				`userauthtransport.RegisterUserRegisterAuthRoutes(sensitiveAuth, userLoginHandler)`,
 				`userauthtransport.RegisterUserLoginAuthRoutes(login, userLoginHandler, middleware.RateLimitMiddleware(redisClient, loginRule, middleware.KeyByIPAndJSONField("email")))`,

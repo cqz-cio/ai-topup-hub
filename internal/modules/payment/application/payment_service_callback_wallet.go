@@ -151,6 +151,17 @@ func (s *PaymentService) applyWalletRechargePaymentUpdate(payment *paymentdomain
 		case constants.PaymentStatusExpired:
 			lockedPayment.ExpiredAt = &now
 		}
+		if input.xrpayReceiptHash != "" {
+			ownsAmount, err := tx.OwnsXRPayAmount(xrpayAmountKey(lockedPayment.Amount.Decimal), lockedPayment.ID, now)
+			if err != nil {
+				return ErrPaymentUpdateFailed
+			}
+			if !ownsAmount || lockedPayment.Status != constants.PaymentStatusPending || lockedPayment.SupersededAt != nil ||
+				(lockedPayment.ExpiredAt != nil && !lockedPayment.ExpiredAt.After(now)) {
+				return ErrPaymentInvalid
+			}
+			lockedPayment.XRPayReceiptHash = &input.xrpayReceiptHash
+		}
 		lockedPayment.Status = status
 		lockedPayment.CallbackAt = &now
 		lockedPayment.UpdatedAt = now

@@ -18,6 +18,12 @@ import TableSkeleton from '@/components/TableSkeleton.vue'
 import ListPagination from '@/components/ListPagination.vue'
 import type { ListFetchOptions } from '@/composables/useListRefresh'
 import { confirmAction } from '@/utils/confirm'
+import { useNow } from '@vueuse/core'
+import type { AdminPromotion } from '@/api/types'
+import { saleWindow } from '@/utils/marginSale'
+import SaleEntry from './components/SaleEntry.vue'
+import MarginSaleModal from './components/MarginSaleModal.vue'
+import './components/marginSale.css'
 import ProductEditModal from './components/ProductEditModal.vue'
 import MemberPriceModal from './components/MemberPriceModal.vue'
 import { useAdminAuthStore } from '@/stores/auth'
@@ -36,6 +42,43 @@ const router = useRouter()
 
 const showModal = ref(false)
 const auth = useAdminAuthStore()
+const saleId = ref(0)
+const editingSale = ref<AdminPromotion>()
+const saleRows = ref<AdminPromotion[] | null>(null)
+const clock = useNow({ interval: 1000 })
+const now = computed(() => clock.value.getTime())
+const sales = computed(() => saleWindow(saleRows.value || [], now.value))
+const canReadSales = computed(() => auth.hasPermission('GET:/admin/promotions') && auth.hasPermission('GET:/admin/products/:id'))
+function canEditSale(id: number) {
+  return !!saleRows.value && auth.hasPermission(sales.value[id] ? 'PUT:/admin/promotions/:id' : 'POST:/admin/promotions')
+}
+function openSale(id: number) {
+  if (!canEditSale(id)) return
+  editingSale.value = sales.value[id]
+  saleId.value = id
+}
+let saleRequest = 0
+async function fetchSales() {
+  if (!canReadSales.value) return
+  const request = ++saleRequest
+  const rows: AdminPromotion[] = []
+  try {
+    let page = 1
+    while (request === saleRequest) {
+      const { data } = await adminAPI.getPromotions({ type: 'margin', is_active: true, page, page_size: 100 })
+      rows.push(...data.data)
+      if (page >= (data.pagination?.total_page || 1) || !data.data.length) break
+      page++
+    }
+    if (request === saleRequest) saleRows.value = rows
+  } catch {
+    if (request === saleRequest) {
+      saleRows.value = null
+      notifyError('定价促销加载失败，请刷新重试')
+    }
+  }
+}
+
 const showMemberPrices = ref(false)
 const pricingProductId = ref<number | null>(null)
 const canReadMemberPrices = computed(() => auth.hasPermission('GET:/admin/member-level-prices') && auth.hasPermission('GET:/admin/member-levels'))
@@ -235,7 +278,10 @@ const autoStockBadgeClass = (product: AdminProduct) => {
   return 'border-emerald-200 bg-emerald-50 text-emerald-700'
 }
 
+let listSequence = 0
 const fetchProducts = async (options: ListFetchOptions = {}) => {
+  const request = ++listSequence
+  void fetchSales()
   if (!options.preserveRows) loading.value = true
   selectedIds.value = new Set()
   try {
@@ -248,14 +294,18 @@ const fetchProducts = async (options: ListFetchOptions = {}) => {
       wholesale: wholesaleStatus.value,
       category_id: categoryFilter.value === 'all' ? undefined : categoryFilter.value,
     })
+    if (request !== listSequence) return false
     products.value = res.data.data || []
     if (res.data.pagination) {
       Object.assign(pagination, res.data.pagination)
     }
+    return true
   } catch (err) {
+    if (request !== listSequence) return false
     if (!options.preserveRows) products.value = []
+    return false
   } finally {
-    if (!options.preserveRows) loading.value = false
+    if (request === listSequence) loading.value = false
   }
 }
 
@@ -375,6 +425,7 @@ const openCreateModal = () => {
 }
 
 const openEditById = (rawId: unknown) => {
+  if (!auth.hasPermission('PUT:/admin/products/:id')) return
   const id = Number(rawId)
   if (!Number.isFinite(id) || id <= 0) return
   editingProductId.value = id
@@ -499,7 +550,7 @@ watch(
   <div class="space-y-6">
     <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <h1 class="text-2xl font-semibold">{{ t('admin.products.title') }}</h1>
-      <Button class="w-full sm:w-auto" @click="openCreateModal">{{ t('admin.products.create') }}</Button>
+      <Button class="w-full sm:w-auto" :disabled="!auth.hasPermission('POST:/admin/products')" @click="openCreateModal">{{ t('admin.products.create') }}</Button>
     </div>
 
     <div class="rounded-xl border border-border bg-card p-4 shadow-sm">
@@ -585,8 +636,8 @@ watch(
     <div v-if="selectedIds.size > 0" class="flex flex-wrap items-center gap-3 rounded-xl border border-primary/20 bg-primary/5 px-4 py-3">
       <span class="text-sm font-medium">{{ t('admin.products.batch.selected', { count: selectedIds.size }) }}</span>
       <div class="flex flex-wrap items-center gap-2">
-        <Button size="sm" variant="outline" :disabled="batchOperating" @click="handleBatchStatus(true)">{{ t('admin.products.batch.activate') }}</Button>
-        <Button size="sm" variant="outline" :disabled="batchOperating" @click="handleBatchStatus(false)">{{ t('admin.products.batch.deactivate') }}</Button>
+        <Button size="sm" variant="outline" :disabled="!auth.hasPermission('POST:/admin/products/batch-status') || batchOperating" @click="handleBatchStatus(true)">{{ t('admin.products.batch.activate') }}</Button>
+        <Button size="sm" variant="outline" :disabled="!auth.hasPermission('POST:/admin/products/batch-status') || batchOperating" @click="handleBatchStatus(false)">{{ t('admin.products.batch.deactivate') }}</Button>
         <div class="flex items-center gap-1">
           <Select v-model="batchCategoryId">
             <SelectTrigger class="h-8 w-[160px] text-xs"><SelectValue :placeholder="t('admin.products.batch.categoryPlaceholder')" /></SelectTrigger>
@@ -602,15 +653,15 @@ watch(
               </SelectItem>
             </SelectContent>
           </Select>
-          <Button size="sm" variant="outline" :disabled="batchOperating || !batchCategoryId" @click="handleBatchCategory">{{ t('admin.products.batch.moveCategory') }}</Button>
+          <Button size="sm" variant="outline" :disabled="!auth.hasPermission('POST:/admin/products/batch-category') || batchOperating || !batchCategoryId" @click="handleBatchCategory">{{ t('admin.products.batch.moveCategory') }}</Button>
         </div>
-        <Button size="sm" variant="destructive" :disabled="batchOperating" @click="handleBatchDelete">{{ t('admin.products.batch.delete') }}</Button>
+        <Button size="sm" variant="destructive" :disabled="!auth.hasPermission('POST:/admin/products/batch-delete') || batchOperating" @click="handleBatchDelete">{{ t('admin.products.batch.delete') }}</Button>
       </div>
       <button class="ml-auto text-xs text-muted-foreground hover:text-foreground" @click="selectedIds = new Set()">{{ t('admin.products.batch.clearSelection') }}</button>
     </div>
 
     <div class="rounded-xl border border-border bg-card overflow-x-auto">
-      <Table class="min-w-[920px]">
+      <Table class="min-w-[920px]" :class="{ 'q-tbl': canReadSales }">
         <TableHeader class="border-b border-border bg-muted/40 text-xs uppercase text-muted-foreground">
           <TableRow>
             <TableHead class="w-10 px-3 py-3">
@@ -688,11 +739,13 @@ watch(
                       # {{ tag }}
                     </span>
                   </div>
+                  <SaleEntry v-if="canReadSales" mode="quick" :product="product" :sale="sales[product.id]" :now="now" :currency="siteCurrency" :editable="canEditSale(product.id)" @open="openSale(product.id)" />
                 </div>
               </div>
             </TableCell>
             <TableCell class="px-6 py-4">
-              <div class="font-mono text-foreground">{{ formatPrice(product.price_amount, siteCurrency) }}</div>
+              <SaleEntry v-if="canReadSales && sales[product.id]" mode="price" :product="product" :sale="sales[product.id]" :now="now" :currency="siteCurrency" :editable="canEditSale(product.id)" @open="openSale(product.id)" />
+              <div v-else class="font-mono text-foreground">{{ formatPrice(product.price_amount, siteCurrency) }}</div>
               <div v-if="formatWholesaleSummary(product)" class="mt-1 text-xs text-emerald-600 dark:text-emerald-400">
                 {{ formatWholesaleSummary(product) }}
               </div>
@@ -722,8 +775,9 @@ watch(
               <span
                 v-else
                 class="inline-flex max-w-full cursor-pointer rounded-full border border-border px-2 py-1 text-xs leading-5 text-muted-foreground transition-colors hover:border-primary hover:text-primary break-words"
-                :title="t('admin.common.clickToEdit')"
-                @click="startEditCategory(product)"
+                :aria-disabled="!auth.hasPermission('PATCH:/admin/products/:id')"
+                :title="!auth.hasPermission('PATCH:/admin/products/:id') ? undefined : t('admin.common.clickToEdit')"
+                @click="auth.hasPermission('PATCH:/admin/products/:id') && startEditCategory(product)"
               >
                 {{ product.category ? getProductCategoryLabel(product.category) : t('admin.products.uncategorized') }}
               </span>
@@ -744,8 +798,9 @@ watch(
               <span
                 v-else
                 class="cursor-pointer rounded-full border border-border px-2 py-1 text-xs text-muted-foreground transition-colors hover:border-primary hover:text-primary"
-                :title="t('admin.common.clickToEdit')"
-                @click="startEditSort(product)"
+                :aria-disabled="!auth.hasPermission('PATCH:/admin/products/:id')"
+                :title="!auth.hasPermission('PATCH:/admin/products/:id') ? undefined : t('admin.common.clickToEdit')"
+                @click="auth.hasPermission('PATCH:/admin/products/:id') && startEditSort(product)"
               >
                 {{ product.sort_order || 0 }}
               </span>
@@ -754,17 +809,19 @@ watch(
               <span
                 class="inline-flex cursor-pointer rounded-full border px-2.5 py-1 text-xs transition-colors"
                 :class="product.is_active ? 'text-emerald-700 border-emerald-200 bg-emerald-50 hover:bg-emerald-100' : 'text-muted-foreground border-border bg-muted/30 hover:bg-muted/50'"
-                :title="product.is_active ? t('admin.products.status.clickToDeactivate') : t('admin.products.status.clickToActivate')"
-                @click="toggleStatus(product)"
+                :aria-disabled="!auth.hasPermission('PATCH:/admin/products/:id')"
+                :title="!auth.hasPermission('PATCH:/admin/products/:id') ? undefined : product.is_active ? t('admin.products.status.clickToDeactivate') : t('admin.products.status.clickToActivate')"
+                @click="auth.hasPermission('PATCH:/admin/products/:id') && toggleStatus(product)"
               >
                 {{ product.is_active ? t('admin.products.status.active') : t('admin.products.status.inactive') }}
               </span>
             </TableCell>
             <TableCell class="px-6 py-4 text-right">
               <div class="flex flex-wrap items-center justify-end gap-2">
-                <Button size="sm" variant="outline" @click="openEditById(product.id)">{{ t('admin.products.actions.edit') }}</Button>
+                <Button size="sm" variant="outline" :disabled="!auth.hasPermission('PUT:/admin/products/:id')" @click="openEditById(product.id)">{{ t('admin.products.actions.edit') }}</Button>
+                <SaleEntry v-if="canReadSales" mode="action" :sale="sales[product.id]" :now="now" :currency="siteCurrency" :editable="canEditSale(product.id)" @open="openSale(product.id)" />
                 <Button v-if="canReadMemberPrices" size="sm" variant="outline" @click="openMemberPrices(product.id)">{{ t('admin.memberPrices.title') }}</Button>
-                <Button size="sm" variant="destructive" @click="handleDelete(product)">{{ t('admin.products.actions.delete') }}</Button>
+                <Button size="sm" variant="destructive" :disabled="!auth.hasPermission('DELETE:/admin/products/:id')" @click="handleDelete(product)">{{ t('admin.products.actions.delete') }}</Button>
               </div>
             </TableCell>
           </TableRow>
@@ -789,7 +846,13 @@ watch(
       :site-currency="siteCurrency"
       :supported-locales="['zh-CN', 'zh-TW', 'en-US']"
       @success="handleModalSuccess"
-    />
+    >
+      <template v-if="canReadSales && editingProductId" #promotion="{ savedProduct }">
+        <SaleEntry mode="detail" :product="savedProduct" :sale="sales[editingProductId]" :now="now" :currency="siteCurrency" :editable="canEditSale(editingProductId)" @open="openSale(editingProductId)" />
+      </template>
+    </ProductEditModal>
+    <MarginSaleModal v-if="saleId" :product-id="saleId" :sale="editingSale" :currency="siteCurrency"
+      :can-read-levels="canReadMemberPrices" @close="saleId = 0" @saved="fetchSales" />
     <MemberPriceModal v-model="showMemberPrices" :product-id="pricingProductId" :site-currency="siteCurrency" @success="fetchProducts()" @edit-product="editRetailPrice" />
   </div>
 </template>

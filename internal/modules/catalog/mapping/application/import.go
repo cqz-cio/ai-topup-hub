@@ -109,7 +109,7 @@ func (s *Service) importUpstreamProduct(connectionID uint, upstreamProductID uin
 	fulfillmentType := constants.FulfillmentTypeUpstream
 
 	// 解析价格（先汇率转换，再应用加价比例）
-	exchangeRate := conn.ExchangeRate
+	exchangeRate := productRate(upProduct, conn.ExchangeRate)
 	markupPercent := conn.PriceMarkupPercent
 	roundingMode := conn.PriceRoundingMode
 
@@ -185,6 +185,7 @@ func (s *Service) importUpstreamProduct(connectionID uint, upstreamProductID uin
 			}
 			localPrice := CalculateLocalPrice(skuPrice, exchangeRate, markupPercent, roundingMode)
 			localSKU := productdomain.ProductSKU{
+				SupplierCost:    supplierBid(upProduct, skuPrice),
 				ProductID:       product.ID,
 				SKUCode:         upSKU.SKUCode,
 				SpecValuesJSON:  upSKU.SpecValues,

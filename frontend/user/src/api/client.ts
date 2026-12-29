@@ -1,3 +1,4 @@
+import { readSession, forgetSession } from '../utils/browserSession'
 import i18n from '../i18n'
 import { isPublicAuthEndpoint } from '../utils/authEndpoints'
 import { readPaymentBlock } from '../utils/paymentBlock'
@@ -76,16 +77,21 @@ function createClient(injectAuth: boolean) {
         const url = buildUrl(baseURL, path, opts.params)
         const headers: Record<string, string> = { ...opts.headers }
 
+        const expireSession = (previous: string) => {
+            if (readSession() !== previous) return
+            forgetSession()
+            if (!path.startsWith('/me/session/logout')) window.location.href = '/auth/login'
+        }
+
         const locale = getLocale()
         if (locale) {
             headers['X-Lang'] = locale
         }
 
+        const session = injectAuth ? readSession() : ''
         if (injectAuth) {
-            const token = localStorage.getItem('user_token')
-            if (token && !headers['Authorization']) {
-                headers['Authorization'] = `Bearer ${token}`
-            }
+            headers['X-Requested-With'] = 'Storefront'
+            if (session && method !== 'GET') headers['X-CSRF-Token'] = session
         }
 
         if (body !== undefined && !(body instanceof FormData)) {
@@ -101,7 +107,7 @@ function createClient(injectAuth: boolean) {
                 method,
                 headers,
                 body: body instanceof FormData ? body : body !== undefined ? JSON.stringify(body) : undefined,
-                credentials: opts.credentials,
+                credentials: injectAuth ? 'include' : opts.credentials,
                 cache: opts.cache,
                 signal: controller.signal,
             })
@@ -145,9 +151,7 @@ function createClient(injectAuth: boolean) {
                 const message = getHttpErrorMessage(status)
                 if (status === 401) {
                     if (injectAuth && !isPublicAuthEndpoint(path)) {
-                        localStorage.removeItem('user_token')
-                        localStorage.removeItem('user_profile')
-                        window.location.href = '/auth/login'
+                        expireSession(session)
                     }
                 }
                 console.error('HTTP Error:', message)
@@ -162,9 +166,7 @@ function createClient(injectAuth: boolean) {
             const status = response.status
             const message = data?.msg || getHttpErrorMessage(status)
             if (status === 401 && injectAuth && !isPublicAuthEndpoint(path)) {
-                localStorage.removeItem('user_token')
-                localStorage.removeItem('user_profile')
-                window.location.href = '/auth/login'
+                expireSession(session)
             }
             console.error('HTTP Error:', message)
             return Promise.reject(Object.assign(new Error(message), { status }))
@@ -173,10 +175,8 @@ function createClient(injectAuth: boolean) {
         // Business error check
         if (typeof data.status_code !== 'undefined' && data.status_code !== 0) {
             if (data.status_code === 401 && injectAuth && !isPublicAuthEndpoint(path)) {
-                localStorage.removeItem('user_token')
-                localStorage.removeItem('user_profile')
-                window.location.href = '/auth/login'
-                return Promise.reject(new Error(t('common.api.unauthorized')))
+                expireSession(session)
+                return Promise.reject(Object.assign(new Error(t('common.api.unauthorized')), { status: 401 }))
             }
             const fallbackMessage = t('common.api.requestFailed')
             const errorMessage = data.msg || fallbackMessage

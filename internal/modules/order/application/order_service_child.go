@@ -177,6 +177,18 @@ func (s *OrderService) UpdateOrderStatus(orderID uint, targetStatus string) (*or
 	if target == constants.OrderStatusPaid {
 		return nil, ErrOrderStatusInvalid
 	}
+	// 不能绕过交付录入，仅修改状态就让订单显示已发货。
+	if order.Fulfillment == nil && len(order.Children) == 0 &&
+		(target == constants.OrderStatusDelivered || target == constants.OrderStatusPartiallyDelivered || target == constants.OrderStatusCompleted) {
+		if order.HasDeliveryNotice() {
+			return nil, ErrOrderStatusInvalid
+		}
+		for _, item := range order.Items {
+			if item.FulfillmentType == constants.FulfillmentTypeAuto || item.FulfillmentType == constants.FulfillmentTypeUpstream {
+				return nil, ErrOrderStatusInvalid
+			}
+		}
+	}
 	isParent := order.ParentID == nil && len(order.Children) > 0
 	if isParent {
 		switch target {

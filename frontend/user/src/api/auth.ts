@@ -3,9 +3,13 @@ import type { GoogleCredentialPayload, TelegramAuthPayload, TelegramMiniAppAuthP
 import { GOOGLE_REDIRECT_API_PATHS } from '../utils/googleRedirect'
 
 export const userAuthAPI = {
+    logout: (all: boolean) => userApi.post(all ? '/me/session/logout-all' : '/me/session/logout', {}),
     sendVerifyCode: (data: any) => userApi.post('/auth/send-verify-code', data),
     register: (data: any) => userApi.post('/auth/register', data),
-    login: (data: any) => userApi.post('/auth/login', data),
+    login: (data: any) => {
+        const form = document.querySelector<HTMLMetaElement>('meta[name="pi-login-form"]')?.content
+        return userApi.post('/auth/login', data, form ? { headers: { 'X-Pi-Form': form } } : undefined)
+    },
     verify2FA: (data: { challenge_token: string; code?: string; recovery_code?: string }) =>
         userApi.post('/auth/login/verify-2fa', data),
     telegramLogin: (data: TelegramAuthPayload) => userApi.post('/auth/telegram/login', data),

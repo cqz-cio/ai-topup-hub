@@ -362,6 +362,8 @@ func respondPaymentError(c *gin.Context, err error, fallbackCode int, fallbackKe
 		ginutil.RespondError(c, response.CodeNotFound, "error.payment_channel_not_found", nil)
 	case errors.Is(err, ErrPaymentChannelInactive):
 		ginutil.RespondError(c, response.CodeBadRequest, "error.payment_channel_inactive", nil)
+	case errors.Is(err, paymentdomain.ErrXRPayAmountBusy):
+		ginutil.RespondError(c, response.CodeBadRequest, "error.payment_channel_busy", nil)
 	case errors.Is(err, ErrPaymentProviderNotSupported):
 		ginutil.RespondError(c, response.CodeBadRequest, "error.payment_provider_not_supported", nil)
 	case errors.Is(err, ErrPaymentChannelConfigInvalid):

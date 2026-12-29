@@ -11,6 +11,7 @@ import (
 	"github.com/dujiao-next/internal/logger"
 	procurementcontract "github.com/dujiao-next/internal/modules/procurement/contract"
 	procurementdomain "github.com/dujiao-next/internal/modules/procurement/domain"
+	"github.com/dujiao-next/internal/shared/money"
 
 	"github.com/shopspring/decimal"
 )
@@ -26,7 +27,7 @@ func (s *Service) SubmitToUpstream(procurementOrderID uint) error {
 	}
 
 	// 校验状态
-	if procOrder.Status == "submitting" || procOrder.Status == "manual_review" {
+	if procOrder.Status == "submitting" || procOrder.Status == "manual_review" || procOrder.Status == constants.ProcurementStatusManualDelivered {
 		return nil // A purchase may already have consumed the supplier balance.
 	}
 	if procOrder.Status == "accepted" {
@@ -79,6 +80,9 @@ func (s *Service) SubmitToUpstream(procurementOrderID uint) error {
 		return nil // 永久性错误，不重试
 	}
 	item := localOrder.Items[0]
+	if singleSubmission && len(localOrder.Items) != 1 {
+		return fmt.Errorf("expected a single item for supplier balance purchase %d", procOrder.ID)
+	}
 
 	// 查找 SKU 映射
 	upstreamSKUID, found, err := s.skuMapRepo.FindUpstreamSKUID(item.SKUID)
@@ -92,13 +96,15 @@ func (s *Service) SubmitToUpstream(procurementOrderID uint) error {
 	}
 
 	// 构建上游请求
+	limit, limitCurrency := item.PurchaseLimit(localOrder.Currency)
 	req := procurementcontract.CreateOrderRequest{
 		SKUID:             upstreamSKUID,
 		Quantity:          item.Quantity,
 		DownstreamOrderNo: localOrder.OrderNo,
 		TraceID:           procOrder.TraceID,
 		CallbackURL:       connection.CallbackURL(),
-		MaxAmount:         item.CostPrice.Decimal.Mul(decimal.NewFromInt(int64(item.Quantity))).StringFixed(2),
+		MaxAmount:         limit.StringFixed(2),
+		MaxAmountCurrency: limitCurrency,
 		Currency:          localOrder.Currency,
 	}
 
@@ -109,20 +115,20 @@ func (s *Service) SubmitToUpstream(procurementOrderID uint) error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if singleSubmission {
-		claimer, ok := s.procRepo.(procurementcontract.SubmissionClaimer)
-		if !ok {
-			return fmt.Errorf("supplier balance purchases require a durable submission claim")
-		}
-		claimed, err := claimer.ClaimSubmission(procOrder.ID)
-		if err != nil {
-			return err
-		}
-		if !claimed {
-			return nil
-		}
-		procOrder.Status = "submitting"
+	// Claim before *any* outbound purchase, including retriable adapters.
+	// A manual delivery may have closed this intent during preflight.
+	claimer, ok := s.procRepo.(procurementcontract.SubmissionClaimer)
+	if !ok {
+		return fmt.Errorf("supplier purchases require a durable submission claim")
 	}
+	claimed, err := claimer.ClaimSubmission(procOrder.ID)
+	if err != nil {
+		return err
+	}
+	if !claimed {
+		return nil
+	}
+	procOrder.Status = "submitting"
 
 	resp, err := connection.CreateOrder(ctx, req)
 	if err != nil {
@@ -167,6 +173,16 @@ func (s *Service) SubmitToUpstream(procurementOrderID uint) error {
 	}
 	if resp.Fulfillment != nil {
 		updates["upstream_payload"] = resp.Fulfillment.Payload
+	}
+	if resp.CNYRate != "" {
+		rate, rateErr := decimal.NewFromString(resp.CNYRate)
+		paid, amountErr := decimal.NewFromString(resp.Amount)
+		if rateErr != nil || amountErr != nil || !rate.IsPositive() || !paid.IsPositive() {
+			return s.markSubmissionUnknown(procOrder, "accepted purchase has invalid accounting amounts")
+		}
+		updates["cny_rate"] = rate
+		updates["cost_cny"] = money.FromDecimal(paid.Mul(rate))
+		updates["cost_basis"] = "supplier_rate"
 	}
 	if err := s.procRepo.UpdateStatus(procOrder.ID, "accepted", updates); err != nil {
 		return fmt.Errorf("update procurement status: %w", err)

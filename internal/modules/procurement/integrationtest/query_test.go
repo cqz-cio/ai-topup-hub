@@ -3,22 +3,20 @@ package procurement_test
 import (
 	"encoding/json"
 	"errors"
-	procurementhttp "github.com/dujiao-next/internal/modules/procurement/transport/http"
-	"github.com/gin-gonic/gin"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
-	orderdomain "github.com/dujiao-next/internal/modules/order/domain"
-
 	"github.com/dujiao-next/internal/constants"
+	orderdomain "github.com/dujiao-next/internal/modules/order/domain"
 	procurementcontract "github.com/dujiao-next/internal/modules/procurement/contract"
 	procurementdomain "github.com/dujiao-next/internal/modules/procurement/domain"
+	procurementhttp "github.com/dujiao-next/internal/modules/procurement/transport/http"
 	siteconnectionapp "github.com/dujiao-next/internal/modules/siteconnection/application"
 	"github.com/dujiao-next/internal/shared/money"
-
+	"github.com/gin-gonic/gin"
 	"github.com/shopspring/decimal"
 )
 
@@ -49,7 +47,7 @@ func TestProcurementStoreExcludesSoftDeletedRows(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StatsByStatus: %v", err)
 	}
-	if stats[constants.ProcurementStatusAccepted] != 0 {
+	if stats.ByStatus[constants.ProcurementStatusAccepted] != 0 {
 		t.Fatalf("StatsByStatus counted soft-deleted row: %v", stats)
 	}
 }
@@ -510,5 +508,69 @@ func TestProcurementMetadataDoesNotExposeOrMutateDelivery(t *testing.T) {
 	}
 	if !strings.Contains(w.Header().Get("Cache-Control"), "no-store") {
 		t.Fatal("delivery download may be cached")
+	}
+}
+
+func TestManualReviewQueueMatchesFilteredStats(t *testing.T) {
+	db := setupProcurementTestDB(t)
+	svc := newTestProcurementService(db, newTestSiteConnectionService(db, "test-key", t.TempDir()))
+	since := time.Date(2026, 12, 10, 2, 0, 0, 0, time.UTC)
+	add := func(no, status string, conn uint, entered time.Time, deleted bool) uint {
+		o := createProcTestOrder(t, db, no, constants.OrderStatusPaid, constants.FulfillmentTypeUpstream)
+		p := createTestProcurementOrder(t, db, conn, o.ID, o.OrderNo, status)
+		fields := map[string]any{"created_at": entered.Add(-2 * time.Hour).UTC(), "updated_at": entered}
+		if deleted {
+			fields["deleted_at"] = since
+		}
+		if err := db.Model(&procurementdomain.Order{}).Where("id = ?", p.ID).UpdateColumns(fields).Error; err != nil {
+			t.Fatal(err)
+		}
+		return p.ID
+	}
+	const review = constants.ProcurementStatusManualReview
+	newest := add("REVIEW-NEW", review, 1, since.Add(time.Hour), false)
+	wantFirst := add("REVIEW-OLD", review, 1, since.In(time.FixedZone("UTC+8", 8*3600)), false)
+	add("OTHER-STATUS", "pending", 1, since.Add(-time.Hour), false)
+	add("OTHER-CONN", review, 2, since.Add(-time.Hour), false)
+	add("DELETED-REVIEW", review, 1, since.Add(-time.Hour), true)
+	r := gin.New()
+	r.GET("/stats", procurementhttp.NewAdminHandler(svc).GetProcurementOrderStats)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/stats?connection_id=1&status=pending", nil))
+	var response struct {
+		Code int                             `json:"status_code"`
+		Data procurementcontract.StatusStats `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	got := response.Data
+	if w.Code != 200 || response.Code != 0 || got.Total != 3 || got.ByStatus[review] != 2 || got.ByStatus["pending"] != 1 ||
+		got.OldestManualReviewAt == nil || !got.OldestManualReviewAt.Equal(since) {
+		t.Fatalf("unexpected stats: %s", w.Body)
+	}
+	rows, total, err := svc.List(ListFilter{ConnectionID: 1, Status: review, Page: 1, PageSize: 1})
+	if err != nil || total != 2 || len(rows) != 1 || rows[0].ID != wantFirst {
+		t.Fatalf("oldest first: total=%d rows=%+v err=%v", total, rows, err)
+	}
+	// Filter by creation time, but measure the wait from the guarded status transition.
+	created := since.Add(-time.Hour)
+	scoped := ListFilter{ConnectionID: 1, Status: review, CreatedFrom: &created, CreatedTo: &created}
+	stats, err := svc.StatsByStatus(scoped)
+	if err != nil || stats.Total != 1 || stats.ByStatus[review] != 1 || stats.OldestManualReviewAt == nil || !stats.OldestManualReviewAt.Equal(since.Add(time.Hour)) {
+		t.Fatalf("date boundary stats: %+v err=%v", stats, err)
+	}
+	rows, total, err = svc.List(scoped)
+	if err != nil || total != 1 || len(rows) != 1 || rows[0].ID != newest {
+		t.Fatalf("date boundary list: total=%d rows=%+v err=%v", total, rows, err)
+	}
+	for _, filter := range []ListFilter{{ConnectionID: 99}, {LocalOrderNo: "OTHER-STATUS"}} {
+		stats, err := svc.StatsByStatus(filter)
+		if err != nil || stats.ByStatus[review] != 0 || stats.OldestManualReviewAt != nil {
+			t.Fatalf("empty queue: %+v %v", stats, err)
+		}
+	}
+	if err := svc.RetryManual(wantFirst); err != procurementcontract.ErrStatusInvalid {
+		t.Fatalf("manual review retry returned %v", err)
 	}
 }

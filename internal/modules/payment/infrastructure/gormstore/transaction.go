@@ -44,7 +44,7 @@ func (tx transaction) PaymentChannels() paymentcontract.ChannelStore {
 
 func (tx transaction) OrderAlipayPricing(userID uint) (paymentcontract.AlipayOrderPricing, error) {
 	var pricing paymentcontract.AlipayOrderPricing
-	err := tx.db.Table("users").Select("x_pricing").
+	err := tx.db.Table("users").Select("x_pricing", "alipay_fee_rate_bp").
 		Where("id = ? AND deleted_at IS NULL", userID).Take(&pricing).Error
 	return pricing, err
 }

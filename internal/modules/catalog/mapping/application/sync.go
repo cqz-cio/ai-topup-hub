@@ -98,6 +98,7 @@ func (s *Service) SyncProduct(mappingID uint) error {
 	}
 
 	// 构建上游 SKU 查找表
+	exchangeRate := productRate(upProduct, conn.ExchangeRate)
 	upstreamSKUMap := make(map[uint]upstream.UpstreamSKU, len(upProduct.SKUs))
 	for _, us := range upProduct.SKUs {
 		upstreamSKUMap[us.ID] = us
@@ -144,9 +145,12 @@ func (s *Service) SyncProduct(mappingID uint) error {
 			localSKU.IsActive = upSKU.IsActive
 			// 如果启用了自动同步价格，按加价比例更新本地售价和成本价
 			if conn.AutoSyncPrice {
-				newLocalPrice := CalculateLocalPrice(upPrice, conn.ExchangeRate, conn.PriceMarkupPercent, conn.PriceRoundingMode)
+				newLocalPrice := CalculateLocalPrice(upPrice, exchangeRate, conn.PriceMarkupPercent, conn.PriceRoundingMode)
 				localSKU.PriceAmount = money.FromDecimal(newLocalPrice.Round(2))
-				localSKU.CostPriceAmount = money.FromDecimal(convertCurrency(upPrice, conn.ExchangeRate).Round(2))
+			}
+			if conn.AutoSyncPrice || upProduct.SupplierCNYRate.IsPositive() {
+				localSKU.CostPriceAmount = money.FromDecimal(convertCurrency(upPrice, exchangeRate))
+				localSKU.SupplierCost = supplierBid(upProduct, upPrice)
 			}
 			_ = s.skus.Update(localSKU)
 		}
@@ -159,13 +163,14 @@ func (s *Service) SyncProduct(mappingID uint) error {
 		}
 
 		skuPrice, _ := decimal.NewFromString(upSKU.PriceAmount)
-		localPrice := CalculateLocalPrice(skuPrice, conn.ExchangeRate, conn.PriceMarkupPercent, conn.PriceRoundingMode)
+		localPrice := CalculateLocalPrice(skuPrice, exchangeRate, conn.PriceMarkupPercent, conn.PriceRoundingMode)
 		newLocalSKU := productdomain.ProductSKU{
+			SupplierCost:    supplierBid(upProduct, skuPrice),
 			ProductID:       mapping.LocalProductID,
 			SKUCode:         upSKU.SKUCode,
 			SpecValuesJSON:  upSKU.SpecValues,
 			PriceAmount:     money.FromDecimal(localPrice.Round(2)),
-			CostPriceAmount: money.FromDecimal(convertCurrency(skuPrice, conn.ExchangeRate).Round(2)), // 成本价 = 上游价格 × 汇率（本地币种）
+			CostPriceAmount: money.FromDecimal(convertCurrency(skuPrice, exchangeRate).Round(2)), // 成本价 = 上游价格 × 汇率（本地币种）
 			IsActive:        upSKU.IsActive,
 			SortOrder:       0,
 		}
@@ -186,8 +191,8 @@ func (s *Service) SyncProduct(mappingID uint) error {
 	}
 
 	// ── 2c. 如果启用了自动同步价格，更新 Product.PriceAmount 为最低 SKU 价格 ──
-	if conn.AutoSyncPrice && localProduct != nil {
-		s.recalcProductPrice(localProduct)
+	if localProduct != nil && (conn.AutoSyncPrice || upProduct.SupplierCNYRate.IsPositive()) {
+		s.recalcProductPrice(localProduct, conn.AutoSyncPrice)
 	}
 
 	// 上游未返回批发价时不覆盖本地配置，避免运营手动配置被同步任务清空。
@@ -228,7 +233,7 @@ func (s *Service) syncUpstreamWholesalePrices(mapping *mappingdomain.Mapping, lo
 	}
 	wholesalePrices := convertUpstreamWholesalePrices(
 		upProduct.WholesalePrices,
-		conn.ExchangeRate,
+		productRate(upProduct, conn.ExchangeRate),
 		conn.PriceMarkupPercent,
 		conn.PriceRoundingMode,
 		buildUpstreamWholesaleSKUIndex(localSKUs, upProduct.SKUs, skuMappings),
@@ -638,6 +643,7 @@ func (s *Service) syncProductFromData(mapping *mappingdomain.Mapping, conn *site
 		return
 	}
 
+	exchangeRate := productRate(upProduct, conn.ExchangeRate)
 	upstreamSKUMap := make(map[uint]upstream.UpstreamSKU, len(upProduct.SKUs))
 	for _, us := range upProduct.SKUs {
 		upstreamSKUMap[us.ID] = us
@@ -689,9 +695,12 @@ func (s *Service) syncProductFromData(mapping *mappingdomain.Mapping, conn *site
 			localSKU.SpecValuesJSON = upSKU.SpecValues
 			localSKU.IsActive = upSKU.IsActive
 			if conn.AutoSyncPrice {
-				newLocalPrice := CalculateLocalPrice(upPrice, conn.ExchangeRate, conn.PriceMarkupPercent, conn.PriceRoundingMode)
+				newLocalPrice := CalculateLocalPrice(upPrice, exchangeRate, conn.PriceMarkupPercent, conn.PriceRoundingMode)
 				localSKU.PriceAmount = money.FromDecimal(newLocalPrice.Round(2))
-				localSKU.CostPriceAmount = money.FromDecimal(convertCurrency(upPrice, conn.ExchangeRate).Round(2))
+			}
+			if conn.AutoSyncPrice || upProduct.SupplierCNYRate.IsPositive() {
+				localSKU.CostPriceAmount = money.FromDecimal(convertCurrency(upPrice, exchangeRate))
+				localSKU.SupplierCost = supplierBid(upProduct, upPrice)
 			}
 			_ = s.skus.Update(localSKU)
 		}
@@ -711,13 +720,14 @@ func (s *Service) syncProductFromData(mapping *mappingdomain.Mapping, conn *site
 			)
 			continue
 		}
-		localPrice := CalculateLocalPrice(skuPrice, conn.ExchangeRate, conn.PriceMarkupPercent, conn.PriceRoundingMode)
+		localPrice := CalculateLocalPrice(skuPrice, exchangeRate, conn.PriceMarkupPercent, conn.PriceRoundingMode)
 		newLocalSKU := productdomain.ProductSKU{
+			SupplierCost:    supplierBid(upProduct, skuPrice),
 			ProductID:       mapping.LocalProductID,
 			SKUCode:         upSKU.SKUCode,
 			SpecValuesJSON:  upSKU.SpecValues,
 			PriceAmount:     money.FromDecimal(localPrice.Round(2)),
-			CostPriceAmount: money.FromDecimal(convertCurrency(skuPrice, conn.ExchangeRate).Round(2)),
+			CostPriceAmount: money.FromDecimal(convertCurrency(skuPrice, exchangeRate).Round(2)),
 			IsActive:        upSKU.IsActive,
 			SortOrder:       0,
 		}
@@ -737,8 +747,8 @@ func (s *Service) syncProductFromData(mapping *mappingdomain.Mapping, conn *site
 	}
 
 	// 同步价格
-	if conn.AutoSyncPrice && localProduct != nil {
-		s.recalcProductPrice(localProduct)
+	if localProduct != nil && (conn.AutoSyncPrice || upProduct.SupplierCNYRate.IsPositive()) {
+		s.recalcProductPrice(localProduct, conn.AutoSyncPrice)
 	}
 
 	if len(upProduct.WholesalePrices) > 0 {

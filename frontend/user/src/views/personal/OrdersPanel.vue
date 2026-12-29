@@ -73,7 +73,7 @@
             <Button type="button" variant="outline" class="h-11 font-semibold" @click="resetOrderFilters">
               {{ t('orders.filters.reset') }}
             </Button>
-            <Button type="button" variant="outline" class="h-11 font-semibold" @click="refreshOrdersCurrentPage">
+            <Button type="button" variant="outline" class="h-11 font-semibold" :disabled="orderLoading" @click="refreshOrdersCurrentPage">
               {{ t('orders.filters.refresh') }}
             </Button>
           </div>
@@ -84,12 +84,13 @@
         </div>
       </div>
 
+      <p v-if="orderFailed" role="alert" class="text-sm text-destructive">{{ t('walletEarnings.loadFailed') }}</p>
       <div v-if="orderLoading" class="space-y-4">
         <div v-for="i in 3" :key="i" class="h-24 animate-pulse rounded-2xl border bg-muted"></div>
       </div>
 
       <EmptyState
-        v-else-if="orders.length === 0"
+        v-else-if="!orderFailed && orders.length === 0"
         icon="order"
         :description="hasOrderActiveFilters ? t('orders.emptyFiltered') : t('orders.empty')"
         :action-label="t('orders.emptyAction')"
@@ -182,19 +183,20 @@
             <Button type="button" variant="outline" class="h-11 font-semibold" @click="resetRechargeFilters">
               {{ t('orders.filters.reset') }}
             </Button>
-            <Button type="button" variant="outline" class="h-11 font-semibold" @click="refreshRechargeCurrentPage">
+            <Button type="button" variant="outline" class="h-11 font-semibold" :disabled="rechargeLoading" @click="refreshRechargeCurrentPage">
               {{ t('orders.filters.refresh') }}
             </Button>
           </div>
         </div>
       </div>
 
+      <p v-if="rechargeFailed" role="alert" class="text-sm text-destructive">{{ t('walletEarnings.loadFailed') }}</p>
       <div v-if="rechargeLoading" class="space-y-4">
         <div v-for="i in 3" :key="i" class="h-24 animate-pulse rounded-2xl border bg-muted"></div>
       </div>
 
       <EmptyState
-        v-else-if="rechargeOrders.length === 0"
+        v-else-if="!rechargeFailed && rechargeOrders.length === 0"
         icon="order"
         :description="t('orders.rechargeEmpty')"
         :action-label="t('orders.rechargeEmptyAction')"
@@ -316,7 +318,14 @@ const finishedCount = computed(
     (orderStats.value['refunded'] || 0),
 )
 
+const orderFailed = ref(false)
+let orderVersion = 0
+let orderResultFilter = ''
 const loadOrders = async (page = 1) => {
+  debouncedLoadOrders.cancel()
+  const version = ++orderVersion
+  const filter = JSON.stringify([orderFilters.orderNo, orderFilters.status])
+  orderFailed.value = false
   orderLoading.value = true
   try {
     const response = await userOrderAPI.list({
@@ -325,24 +334,33 @@ const loadOrders = async (page = 1) => {
       status: orderFilters.status || undefined,
       order_no: orderFilters.orderNo || undefined,
     })
+    if (version !== orderVersion) return
+    orderResultFilter = filter
     orders.value = response.data.data || []
     orderPagination.value = response.data.pagination || orderPagination.value
     orderLoaded.value = true
   } catch {
-    orders.value = []
+    if (version !== orderVersion) return
+    orderFailed.value = true
+    if (orderResultFilter !== filter) {
+      orders.value = []
+      orderStats.value = {}
+      orderPagination.value = { ...orderPagination.value, total: 0, total_page: 1, page: 1 }
+    }
+    return
   } finally {
-    orderLoading.value = false
+    if (version === orderVersion) orderLoading.value = false
   }
-  loadOrderStats()
+  void loadOrderStats(version)
 }
 
 // 按状态聚合的全量统计（不受分页与状态筛选影响，仅复用关键词筛选）
-const loadOrderStats = async () => {
+const loadOrderStats = async (version: number) => {
   try {
     const response = await userOrderAPI.stats({ order_no: orderFilters.orderNo || undefined })
-    orderStats.value = response.data.data?.by_status || {}
+    if (version === orderVersion) orderStats.value = response.data.data?.by_status || {}
   } catch {
-    orderStats.value = {}
+    if (version === orderVersion) orderStats.value = {}
   }
 }
 
@@ -350,10 +368,15 @@ const debouncedLoadOrders = debounceAsync(loadOrders, 300)
 
 const changeOrderPage = (page: number) => {
   if (page < 1 || page > orderPagination.value.total_page) return
-  debouncedLoadOrders(page)
+  orderVersion++
+  void debouncedLoadOrders(page)
 }
 const applyOrderFilters = () => loadOrders(1)
-const handleOrderNoInput = () => debouncedLoadOrders(1)
+const handleOrderNoInput = () => {
+  orderVersion++
+  orderLoading.value = true
+  void debouncedLoadOrders(1)
+}
 const handleOrderStatusChange = () => loadOrders(1)
 const orderStatusProxy = computed({
   get: () => orderFilters.status || 'all',
@@ -390,7 +413,14 @@ const rechargeStatusOptions = computed(() => [
 
 const rechargePendingCount = computed(() => rechargeStats.value['pending'] || 0)
 
+const rechargeFailed = ref(false)
+let rechargeVersion = 0
+let rechargeResultFilter = ''
 const loadRechargeOrders = async (page = 1) => {
+  debouncedLoadRechargeOrders.cancel()
+  const version = ++rechargeVersion
+  const filter = JSON.stringify([rechargeFilters.rechargeNo, rechargeFilters.status])
+  rechargeFailed.value = false
   rechargeLoading.value = true
   try {
     const response = await walletAPI.rechargeOrders({
@@ -399,24 +429,33 @@ const loadRechargeOrders = async (page = 1) => {
       status: rechargeFilters.status || undefined,
       recharge_no: rechargeFilters.rechargeNo || undefined,
     })
+    if (version !== rechargeVersion) return
+    rechargeResultFilter = filter
     rechargeOrders.value = response.data.data || []
     rechargePagination.value = response.data.pagination || rechargePagination.value
     rechargeLoaded.value = true
   } catch {
-    rechargeOrders.value = []
+    if (version !== rechargeVersion) return
+    rechargeFailed.value = true
+    if (rechargeResultFilter !== filter) {
+      rechargeOrders.value = []
+      rechargeStats.value = {}
+      rechargePagination.value = { ...rechargePagination.value, total: 0, total_page: 1, page: 1 }
+    }
+    return
   } finally {
-    rechargeLoading.value = false
+    if (version === rechargeVersion) rechargeLoading.value = false
   }
-  loadRechargeStats()
+  void loadRechargeStats(version)
 }
 
 // 按状态聚合的全量统计（不受分页与状态筛选影响，仅复用关键词筛选）
-const loadRechargeStats = async () => {
+const loadRechargeStats = async (version: number) => {
   try {
     const response = await walletAPI.rechargeStats({ recharge_no: rechargeFilters.rechargeNo || undefined })
-    rechargeStats.value = response.data.data?.by_status || {}
+    if (version === rechargeVersion) rechargeStats.value = response.data.data?.by_status || {}
   } catch {
-    rechargeStats.value = {}
+    if (version === rechargeVersion) rechargeStats.value = {}
   }
 }
 
@@ -424,10 +463,15 @@ const debouncedLoadRechargeOrders = debounceAsync(loadRechargeOrders, 300)
 
 const changeRechargePage = (page: number) => {
   if (page < 1 || page > rechargePagination.value.total_page) return
-  debouncedLoadRechargeOrders(page)
+  rechargeVersion++
+  void debouncedLoadRechargeOrders(page)
 }
 const applyRechargeFilters = () => loadRechargeOrders(1)
-const handleRechargeNoInput = () => debouncedLoadRechargeOrders(1)
+const handleRechargeNoInput = () => {
+  rechargeVersion++
+  rechargeLoading.value = true
+  void debouncedLoadRechargeOrders(1)
+}
 const handleRechargeStatusChange = () => loadRechargeOrders(1)
 const rechargeStatusProxy = computed({
   get: () => rechargeFilters.status || 'all',
@@ -492,6 +536,8 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  orderVersion++
+  rechargeVersion++
   debouncedLoadOrders.cancel()
   debouncedLoadRechargeOrders.cancel()
 })

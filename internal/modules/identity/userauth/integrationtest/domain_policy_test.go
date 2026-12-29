@@ -73,9 +73,10 @@ func newRegistrationDomainPolicyAuthServiceWithSender(t *testing.T, sender usera
 		t.Fatalf("auto migrate failed: %v", err)
 	}
 	cfg := &config.Config{
-		App:     config.AppConfig{SecretKey: "test-app-secret-domain-policy"},
-		UserJWT: config.JWTConfig{SecretKey: "user-jwt-domain-policy-secret", ExpireHours: 24},
-		Email:   config.EmailConfig{Enabled: false},
+		Security: config.SecurityConfig{VerificationHMACKey: fixtureVerificationKey},
+		App:      config.AppConfig{SecretKey: "test-app-secret-domain-policy"},
+		UserJWT:  config.JWTConfig{SecretKey: "user-jwt-domain-policy-secret", ExpireHours: 24},
+		Email:    config.EmailConfig{Enabled: false},
 	}
 	settingSvc := settingsapp.NewService(settingsstore.New(db))
 	return userauthapp.NewService(

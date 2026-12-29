@@ -44,6 +44,9 @@ const filters = reactive({
 const normalizeFilterValue = (value: string) => (value === '__all__' ? '' : value)
 const { t } = useI18n()
 const route = useRoute()
+const xrpayReview = ref(route.query.xrpay_review === '1')
+const listFailed = ref(false)
+let requestVersion = 0
 const showDetail = ref(false)
 const detailLoading = ref(false)
 const detailError = ref('')
@@ -108,11 +111,14 @@ const handleProviderTypeChange = () => {
 }
 
 const fetchPayments = async (page = 1, options: ListFetchOptions = {}) => {
+  const version = ++requestVersion
   if (!options.preserveRows) loading.value = true
+  listFailed.value = false
   try {
     const response = await adminAPI.getPayments({
       page,
       page_size: pagination.value.page_size,
+      xrpay_review: xrpayReview.value ? 1 : undefined,
       status: normalizeFilterValue(filters.status) || undefined,
       user_id: filters.userId || undefined,
       order_id: filters.orderId || undefined,
@@ -122,12 +128,17 @@ const fetchPayments = async (page = 1, options: ListFetchOptions = {}) => {
       created_from: toRFC3339(filters.createdFrom),
       created_to: toRFC3339(filters.createdTo),
     })
+    if (version !== requestVersion) return false
     payments.value = response.data.data || []
     pagination.value = response.data.pagination || pagination.value
+    return true
   } catch (error) {
+    if (version !== requestVersion) return false
+    listFailed.value = true
     if (!options.preserveRows) payments.value = []
+    return false
   } finally {
-    if (!options.preserveRows) loading.value = false
+    if (version === requestVersion) loading.value = false
   }
 }
 
@@ -162,6 +173,7 @@ const handleExport = async () => {
   exporting.value = true
   try {
     const response = await adminAPI.exportPayments({
+      xrpay_review: xrpayReview.value ? 1 : undefined,
       user_id: filters.userId || undefined,
       order_id: filters.orderId || undefined,
       channel_id: filters.channelId || undefined,
@@ -188,18 +200,26 @@ const handleExport = async () => {
   }
 }
 
-const openDetail = async (payment: { id: number }) => {
+let detailRequest = 0
+const openDetail = async (payment: { id: number; xrpay_issue?: string }) => {
+  const request = ++detailRequest
   showDetail.value = true
   detailLoading.value = true
   detailError.value = ''
   detailPayment.value = null
   try {
     const response = await adminAPI.getPayment(payment.id)
-    detailPayment.value = response.data.data
+    if (request !== detailRequest) return
+    if (response.data.data?.id !== payment.id) {
+      detailError.value = t('admin.payments.detailFetchFailed')
+      return
+    }
+    detailPayment.value = { ...response.data.data, xrpay_issue: payment.xrpay_issue }
   } catch (err: any) {
+    if (request !== detailRequest) return
     detailError.value = err?.message || t('admin.payments.detailFetchFailed')
   } finally {
-    detailLoading.value = false
+    if (request === detailRequest) detailLoading.value = false
   }
 }
 
@@ -209,6 +229,7 @@ const openDetailById = async (paymentId: number) => {
 }
 
 const closeDetail = () => {
+  ++detailRequest
   showDetail.value = false
   detailPayment.value = null
   detailError.value = ''
@@ -437,6 +458,15 @@ watch(
             </SelectContent>
           </Select>
         </div>
+        <Button
+          size="sm"
+          class="w-full sm:w-auto"
+          :variant="xrpayReview ? 'default' : 'outline'"
+          :aria-pressed="xrpayReview"
+          @click="xrpayReview = !xrpayReview; handleSearch()"
+        >
+          {{ t('admin.payments.xrpayReview') }}
+        </Button>
         <div class="hidden flex-1 sm:block"></div>
         <Button size="sm" variant="outline" class="w-full sm:w-auto" :disabled="refreshing" @click="refresh">{{ t('admin.common.refresh') }}</Button>
         <Button size="sm" :disabled="exporting" @click="handleExport">
@@ -469,6 +499,9 @@ watch(
             <TableCell :colspan="9" class="p-0">
               <TableSkeleton :columns="9" :rows="5" />
             </TableCell>
+          </TableRow>
+          <TableRow v-else-if="listFailed">
+            <TableCell colspan="9" class="py-8 text-center text-destructive">{{ t('admin.payments.reviewFetchFailed') }}</TableCell>
           </TableRow>
           <TableRow v-else-if="payments.length === 0">
             <TableCell colspan="9" class="px-6 py-8 text-center text-muted-foreground">{{ t('admin.payments.empty') }}</TableCell>
@@ -517,6 +550,9 @@ watch(
               <span class="inline-flex rounded-full border px-2.5 py-1 text-xs" :class="statusClass(payment.status)">
                 {{ statusLabel(payment.status) }}
               </span>
+              <div v-if="payment.xrpay_issue" class="mt-1 max-w-52 whitespace-normal text-xs text-warning">
+                {{ exceptionLabel(payment.xrpay_issue) }}
+              </div>
             </TableCell>
             <TableCell class="px-6 py-4 font-mono text-foreground">{{ payment.amount }} {{ payment.currency }}</TableCell>
             <TableCell class="px-6 py-4 text-xs text-muted-foreground">{{ formatFeeRate(payment) }}</TableCell>
@@ -650,10 +686,10 @@ watch(
                   <div class="text-foreground text-sm">{{ feePolicyLabel(detailPayment.fee_policy) }}</div>
                 </CardContent>
               </Card>
-              <Card v-if="detailPayment.exception_code" class="rounded-lg border-warning/40 bg-warning/5 shadow-none">
+              <Card v-if="detailPayment.exception_code || detailPayment.xrpay_issue" class="rounded-lg border-warning/40 bg-warning/5 shadow-none">
                 <CardContent class="p-4">
                   <div class="text-xs text-warning mb-2">{{ t('admin.payments.detailException') }}</div>
-                  <div class="text-warning text-sm">{{ exceptionLabel(detailPayment.exception_code) }}</div>
+                  <div class="text-warning text-sm">{{ exceptionLabel(detailPayment.exception_code || detailPayment.xrpay_issue) }}</div>
                 </CardContent>
               </Card>
               <Card class="rounded-lg border-border bg-background shadow-none">

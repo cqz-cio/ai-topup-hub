@@ -44,8 +44,20 @@ func TestVerificationMailDefaultValidityMatchesVerificationPolicy(t *testing.T) 
 func TestVerificationMailReflectsUpdatedExpirySetting(t *testing.T) {
 	service := New(&config.EmailConfig{VerifyCode: config.VerifyCodeConfig{ExpireMinutes: 7}})
 	service.SetConfig(&config.EmailConfig{VerifyCode: config.VerifyCodeConfig{ExpireMinutes: 20}})
+	for _, tc := range []struct {
+		purpose, expected string
+	}{
+		{"register", "有效期：20 分钟"},
+		{"reset", "有效期：5 分钟"},
+	} {
+		_, body := service.buildVerifyCodeContent("123456", tc.purpose, i18n.LocaleZH)
+		if !strings.Contains(body, tc.expected) || strings.Contains(body, "有效期：7 分钟") {
+			t.Fatalf("%s email did not reflect the effective lifetime: %s", tc.purpose, body)
+		}
+	}
+	service.SetConfig(&config.EmailConfig{VerifyCode: config.VerifyCodeConfig{ExpireMinutes: 3}})
 	_, body := service.buildVerifyCodeContent("123456", "reset", i18n.LocaleZH)
-	if !strings.Contains(body, "有效期：20 分钟") || strings.Contains(body, "有效期：7 分钟") {
-		t.Fatalf("mail used stale expiration configuration: %s", body)
+	if !strings.Contains(body, "有效期：3 分钟") {
+		t.Fatalf("reset must respect a shorter configured lifetime: %s", body)
 	}
 }

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useDebounceFn } from '@vueuse/core'
 import { adminAPI, type AdminCardSecretQueryPayload } from '@/api/admin'
@@ -21,18 +21,20 @@ import { confirmAction } from '@/utils/confirm'
 import CardSecretEditModal from './components/CardSecretEditModal.vue'
 import { adminUrl } from '@/utils/adminBase'
 import { useAdminAuthStore } from '@/stores/auth'
+import { mappedStockCopy } from '@/i18n/mappedStock'
 import PAIPLUSCards from './components/PAIPLUSCards.vue'
 
 const cardAuth = useAdminAuthStore()
 const canManagePAIPLUS = computed(() => cardAuth.hasPermission('POST:/admin/card-secrets/paiplus/query'))
-const cardView = ref<'paiplus' | 'inventory'>(canManagePAIPLUS.value ? 'paiplus' : 'inventory')
+const route = useRoute()
+const cardView = ref<'paiplus' | 'inventory'>(route.query.view === 'inventory' || !canManagePAIPLUS.value ? 'inventory' : 'paiplus')
 let inventoryLoaded = false
 async function chooseInventory() {
   cardView.value = 'inventory'
   if (!inventoryLoaded) { inventoryLoaded = true; await loadProductOptions(); await fetchCardSecrets(1) }
 }
 
-const { t } = useI18n()
+const { t,locale } = useI18n()
 const { refreshing, refreshList } = useListRefresh()
 const pageSizeOptions = [10, 20, 50, 100, 200]
 
@@ -243,7 +245,12 @@ const normalizeSelectedSecretIDs = () => {
 }
 
 const selectedSecretCount = computed(() => normalizeSelectedSecretIDs().length)
-const filteredSecretCount = computed(() => Number(cardSecretPagination.value.total || 0))
+const appliedFilter = ref<AdminCardSecretQueryPayload | null>(null)
+const filterMatches = computed(() => appliedFilter.value !== null &&
+  JSON.stringify(appliedFilter.value) === JSON.stringify(currentQueryFilter.value))
+const filteredSecretCount = computed(() => filterMatches.value ? Number(cardSecretPagination.value.total || 0) : 0)
+const canMutateScope = computed(() => operationScope.value === 'selected' ||
+  (filterMatches.value && Object.values(appliedFilter.value || {}).some(Boolean)))
 const currentScopeCount = computed(() => (
   operationScope.value === 'selected' ? selectedSecretCount.value : filteredSecretCount.value
 ))
@@ -334,10 +341,9 @@ const loadProductOptions = async () => {
         page,
         page_size: 100,
         search: keyword || undefined,
-        fulfillment_type: 'auto',
       })
       const list = Array.isArray(response.data.data) ? response.data.data : []
-      rows.push(...list.filter((item: AdminProduct) => String(item?.fulfillment_type || '').trim() === 'auto'))
+      rows.push(...list.filter((item: AdminProduct) => ['auto','upstream'].includes(String(item?.fulfillment_type || '').trim())))
       totalPage = Number(response.data?.pagination?.total_page || 1)
       page += 1
     } while (page <= totalPage && page <= 20)
@@ -377,31 +383,40 @@ const loadProductOptions = async () => {
   }
 }
 
+let loadProductInfoVersion = 0
 const loadProductInfo = async () => {
+  const request = ++loadProductInfoVersion
   const productId = parseProductId()
   if (!productId) {
     productInfo.value = null
     skuFilterValue.value = '__all__'
-    return
+    return true
   }
   try {
     const response = await adminAPI.getProduct(productId)
+    if (request !== loadProductInfoVersion) return false
     productInfo.value = response.data.data
     if (!productOptions.value.some((item: AdminProduct) => Number(item?.id || 0) === productId)) {
       productOptions.value.unshift(response.data.data)
     }
     syncSkuSelection()
+    return true
   } catch {
+    if (request !== loadProductInfoVersion) return false
     productInfo.value = null
     skuFilterValue.value = '__all__'
+    return false
   }
 }
 
+let refreshStatsVersion = 0
 const refreshStats = async () => {
+  const request = ++refreshStatsVersion
   const productId = parseProductId()
   if (!productId) {
     stats.value = null
-    return
+    statsLoading.value = false
+    return true
   }
   statsLoading.value = true
   try {
@@ -409,15 +424,21 @@ const refreshStats = async () => {
       product_id: productId,
       sku_id: currentSkuId.value || undefined,
     })
+    if (request !== refreshStatsVersion) return false
     stats.value = response.data.data
+    return true
   } catch {
+    if (request !== refreshStatsVersion) return false
     stats.value = null
+    return false
   } finally {
-    statsLoading.value = false
+    if (request === refreshStatsVersion) statsLoading.value = false
   }
 }
 
+let fetchBatchesVersion = 0
 const fetchBatches = async (page = 1, options: ListFetchOptions = {}) => {
+  const request = ++fetchBatchesVersion
   const productId = parseProductId()
   if (!productId) {
     batches.value = []
@@ -427,7 +448,8 @@ const fetchBatches = async (page = 1, options: ListFetchOptions = {}) => {
       total: 0,
       total_page: 1,
     }
-    return
+    batchesLoading.value = false
+    return true
   }
   if (!options.preserveRows) batchesLoading.value = true
   try {
@@ -437,63 +459,63 @@ const fetchBatches = async (page = 1, options: ListFetchOptions = {}) => {
       page,
       page_size: batchPagination.value.page_size,
     })
+    if (request !== fetchBatchesVersion) return false
     batches.value = response.data.data || []
     batchPagination.value = response.data.pagination || batchPagination.value
+    return true
   } catch {
+    if (request !== fetchBatchesVersion) return false
     if (!options.preserveRows) batches.value = []
+    return false
   } finally {
-    if (!options.preserveRows) batchesLoading.value = false
+    if (request === fetchBatchesVersion) batchesLoading.value = false
   }
 }
 
-const fetchCardSecrets = async (page = 1, options: ListFetchOptions = {}) => {
+let fetchCardSecretsVersion = 0
+const fetchCardSecrets = async (page = 1, options: ListFetchOptions = {}): Promise<boolean> => {
+  const request = ++fetchCardSecretsVersion
+  const filter = { ...currentQueryFilter.value }
+  appliedFilter.value = null
   if (!options.preserveRows) cardSecretsLoading.value = true
   try {
     const response = await adminAPI.getCardSecrets({
-      ...currentQueryFilter.value,
+      ...filter,
       page,
       page_size: cardSecretPagination.value.page_size,
     })
+    if (request !== fetchCardSecretsVersion) return false
     const nextRows = response.data.data || []
     const nextPagination = response.data.pagination || cardSecretPagination.value
     if (page > Number(nextPagination.total_page || 1) && Number(nextPagination.total_page || 1) > 0) {
-      await fetchCardSecrets(Number(nextPagination.total_page || 1), options)
-      return
+      return fetchCardSecrets(Number(nextPagination.total_page || 1), options)
     }
+    appliedFilter.value = response.data.pagination ? filter : null
     cardSecrets.value = nextRows
     cardSecretPagination.value = nextPagination
     selectedSecretIds.value = []
+    return true
   } catch {
+    if (request !== fetchCardSecretsVersion) return false
     if (!options.preserveRows) {
       cardSecrets.value = []
       selectedSecretIds.value = []
     }
+    return false
   } finally {
-    if (!options.preserveRows) cardSecretsLoading.value = false
+    if (request === fetchCardSecretsVersion) cardSecretsLoading.value = false
   }
 }
 
 const refreshAll = async (options: ListFetchOptions = {}) => {
-  const productId = parseProductId()
+  const request = ++fetchCardSecretsVersion
+  appliedFilter.value = null
+  cardSecretsLoading.value = false
   clearBatchActionMessages()
-  if (productId) {
-    await loadProductInfo()
-    await Promise.all([refreshStats(), fetchBatches(1, options), fetchCardSecrets(1, options)])
-    return
-  }
-
-  productInfo.value = null
-  stats.value = null
-  clearBatchFilter()
-  batches.value = []
-  batchPagination.value = {
-    page: 1,
-    page_size: 10,
-    total: 0,
-    total_page: 1,
-  }
-  skuFilterValue.value = '__all__'
-  await fetchCardSecrets(1, options)
+  if (!parseProductId()) clearBatchFilter()
+  if (!await loadProductInfo() || request !== fetchCardSecretsVersion) return false
+  const results = await Promise.all([refreshStats(), fetchBatches(1, options), fetchCardSecrets(1, options)])
+  return results.every(Boolean)
 }
 
 const refreshAfterMutations = async () => {
@@ -564,20 +586,48 @@ const changeCardSecretPageSize = (pageSize: number) => {
   fetchCardSecrets(1)
 }
 
-const buildActionPayload = () => {
-  if (operationScope.value === 'selected') {
-    const ids = normalizeSelectedSecretIDs()
-    if (ids.length === 0) {
-      batchActionError.value = t('admin.cardSecrets.errors.selectRequired')
-      return null
-    }
-    return { ids }
+// Snapshot the count and filter shown in the confirmation. Resolve to explicit IDs
+// so a later change to the draft or a new matching card cannot broaden the write.
+const captureScope = () => {
+  if (batchActionLoading.value || !hasActionableScope.value) return null
+  const count = currentScopeCount.value
+  const version = fetchCardSecretsVersion
+  const selected = operationScope.value === 'selected'
+  const ids = selected ? normalizeSelectedSecretIDs() : []
+  const filter = appliedFilter.value
+  const { page, page_size } = cardSecretPagination.value
+  const visible = cardSecrets.value.map(row => row.id)
+  const unchanged = () => version === fetchCardSecretsVersion && currentScopeCount.value === count &&
+    (selected ? operationScope.value === 'selected' && JSON.stringify(normalizeSelectedSecretIDs()) === JSON.stringify(ids)
+      : operationScope.value === 'filtered' && filterMatches.value && filter === appliedFilter.value)
+
+  return {
+    count,
+    async resolve() {
+      const invalid = () => {
+        if (!selected && version === fetchCardSecretsVersion) appliedFilter.value = null
+        throw new Error(t('admin.cardSecrets.errors.scopeEmpty'))
+      }
+      if (!unchanged()) return invalid()
+      if (selected) return { ids }
+      if (!filter || !page || !page_size || !visible.length) return invalid()
+      const targets = new Set<number>()
+      for (let index = 1; targets.size < count; index++) {
+        const response = await adminAPI.getCardSecrets({ ...filter, page: index, page_size: 100 })
+        const rows = response.data.data || []
+        if (!unchanged() || response.data.pagination?.total !== count ||
+            response.data.pagination.page !== index || !rows.length) return invalid()
+        for (const row of rows) {
+          const offset = targets.size - (page - 1) * page_size
+          if (!Number.isSafeInteger(row.id) || row.id <= 0 || targets.has(row.id) ||
+              (offset >= 0 && offset < visible.length && visible[offset] !== row.id)) return invalid()
+          targets.add(row.id)
+        }
+      }
+      if (targets.size !== count || !unchanged()) return invalid()
+      return { ids: Array.from(targets) }
+    },
   }
-  if (filteredSecretCount.value <= 0) {
-    batchActionError.value = t('admin.cardSecrets.errors.scopeEmpty')
-    return null
-  }
-  return { filter: currentQueryFilter.value }
 }
 
 const buildDangerDescription = (suffix: string) => {
@@ -590,10 +640,11 @@ const buildDangerDescription = (suffix: string) => {
 
 const applyBatchStatus = async () => {
   clearBatchActionMessages()
-  const payload = buildActionPayload()
-  if (!payload) return
+  const scope = captureScope()
+  if (!scope) return
 
-  const statusLabel = cardSecretStatusLabel(batchStatusTarget.value)
+  const status = batchStatusTarget.value
+  const statusLabel = cardSecretStatusLabel(status)
   const confirmed = await confirmAction({
     description: buildDangerDescription(
       t('admin.cardSecrets.batch.confirmStatusSuffix', {
@@ -602,15 +653,16 @@ const applyBatchStatus = async () => {
       })
     ),
   })
-  if (!confirmed) return
+  if (!confirmed || batchActionLoading.value || !canMutateScope.value) return
 
   batchActionLoading.value = true
   try {
+    const payload = await scope.resolve()
     const response = await adminAPI.batchUpdateCardSecretStatus({
       ...payload,
-      status: batchStatusTarget.value,
+      status,
     })
-    const fallbackCount = currentScopeCount.value
+    const fallbackCount = scope.count
     const affected = Number(response?.data?.data?.affected || fallbackCount)
     batchActionSuccess.value = t('admin.cardSecrets.success.batchStatusUpdated', { count: affected })
     await refreshAfterMutations()
@@ -623,8 +675,8 @@ const applyBatchStatus = async () => {
 
 const deleteSecretsInScope = async () => {
   clearBatchActionMessages()
-  const payload = buildActionPayload()
-  if (!payload) return
+  const scope = captureScope()
+  if (!scope) return
 
   const confirmed = await confirmAction({
     description: buildDangerDescription(
@@ -633,12 +685,13 @@ const deleteSecretsInScope = async () => {
     confirmText: t('admin.common.delete'),
     variant: 'destructive',
   })
-  if (!confirmed) return
+  if (!confirmed || batchActionLoading.value || !canMutateScope.value) return
 
   batchActionLoading.value = true
   try {
+    const payload = await scope.resolve()
     const response = await adminAPI.batchDeleteCardSecrets(payload)
-    const fallbackCount = currentScopeCount.value
+    const fallbackCount = scope.count
     const affected = Number(response?.data?.data?.affected || fallbackCount)
     batchActionSuccess.value = t('admin.cardSecrets.success.batchDeleted', { count: affected })
     if (operationScope.value === 'filtered' && currentBatchId.value && affected >= filteredSecretCount.value) {
@@ -654,18 +707,19 @@ const deleteSecretsInScope = async () => {
 
 const exportSecretsInScope = async (format: 'txt' | 'csv') => {
   clearBatchActionMessages()
-  const payload = buildActionPayload()
-  if (!payload) return
+  const scope = captureScope()
+  if (!scope) return
 
   batchActionLoading.value = true
   try {
+    const payload = await scope.resolve()
     const response = await adminAPI.exportCardSecrets({
       ...payload,
       format,
     })
     downloadExportFile(response, format)
     batchActionSuccess.value = t('admin.cardSecrets.success.batchExported', {
-      count: currentScopeCount.value,
+      count: scope.count,
       format: format.toUpperCase(),
     })
   } catch (error: any) {
@@ -718,6 +772,8 @@ const cardSecretStatusLabel = (status: string) => {
   const map: Record<string, string> = {
     available: t('admin.cardSecrets.status.available'),
     reserved: t('admin.cardSecrets.status.reserved'),
+    issuing: mappedStockCopy(locale.value).issuing,
+    source_hold: mappedStockCopy(locale.value).held,
     used: t('admin.cardSecrets.status.used'),
   }
   return map[status] || status
@@ -995,6 +1051,8 @@ onMounted(async () => {
                   <SelectItem value="__all__">{{ t('admin.cardSecrets.statusAll') }}</SelectItem>
                   <SelectItem value="available">{{ t('admin.cardSecrets.status.available') }}</SelectItem>
                   <SelectItem value="reserved">{{ t('admin.cardSecrets.status.reserved') }}</SelectItem>
+                  <SelectItem value="source_hold">{{ mappedStockCopy(locale).held }}</SelectItem>
+                  <SelectItem value="issuing">{{ mappedStockCopy(locale).issuing }}</SelectItem>
                   <SelectItem value="used">{{ t('admin.cardSecrets.status.used') }}</SelectItem>
                 </SelectContent>
               </Select>
@@ -1045,20 +1103,20 @@ onMounted(async () => {
                 </Select>
 
                 <div class="flex flex-wrap gap-2">
-                  <Button size="sm" variant="outline" :disabled="batchActionLoading || !hasActionableScope" @click="applyBatchStatus">
+                  <Button size="sm" variant="outline" :disabled="!cardAuth.hasPermission('PATCH:/admin/card-secrets/batch-status') || batchActionLoading || !hasActionableScope || !canMutateScope" @click="applyBatchStatus">
                     {{ t('admin.cardSecrets.batch.applyStatus') }}
                   </Button>
-                  <Button size="sm" variant="outline" :disabled="batchActionLoading || !hasActionableScope" @click="exportSecretsInScope('txt')">
+                  <Button size="sm" variant="outline" :disabled="!cardAuth.hasPermission('POST:/admin/card-secrets/export') || batchActionLoading || !hasActionableScope" @click="exportSecretsInScope('txt')">
                     {{ t('admin.cardSecrets.batch.exportTxt') }}
                   </Button>
-                  <Button size="sm" variant="outline" :disabled="batchActionLoading || !hasActionableScope" @click="exportSecretsInScope('csv')">
+                  <Button size="sm" variant="outline" :disabled="!cardAuth.hasPermission('POST:/admin/card-secrets/export') || batchActionLoading || !hasActionableScope" @click="exportSecretsInScope('csv')">
                     {{ t('admin.cardSecrets.batch.exportCsv') }}
                   </Button>
                   <Button
                     size="sm"
                     variant="outline"
                     class="border-destructive/40 text-destructive hover:bg-destructive/10"
-                    :disabled="batchActionLoading || !hasActionableScope"
+                    :disabled="!cardAuth.hasPermission('POST:/admin/card-secrets/batch-delete') || batchActionLoading || !hasActionableScope || !canMutateScope"
                     @click="deleteSecretsInScope"
                   >
                     {{ t('admin.cardSecrets.batch.deleteSelected') }}
@@ -1122,7 +1180,7 @@ onMounted(async () => {
                 <TableCell class="px-4 py-3">
                   <IdCell :value="secret.id" />
                 </TableCell>
-                <TableCell class="min-w-[100px] break-all px-4 py-3 font-mono text-xs text-muted-foreground">{{ secret.secret }}</TableCell>
+                <TableCell class="min-w-[100px] break-all px-4 py-3 font-mono text-xs text-muted-foreground">{{ secret.secret }}<div v-if="secret.source_site" class="mt-1">{{ secret.source_site }}</div></TableCell>
                 <TableCell class="min-w-[100px] px-4 py-3 text-xs text-muted-foreground">
                   <a
                     v-if="secret.product_id"
@@ -1173,7 +1231,7 @@ onMounted(async () => {
                 </TableCell>
                 <TableCell class="min-w-[100px] px-4 py-3 text-xs text-muted-foreground">{{ formatDate(secret.created_at) }}</TableCell>
                 <TableCell class="min-w-[100px] px-4 py-3 text-right">
-                  <Button size="sm" variant="outline" @click="openEditSecret(secret)">{{ t('admin.cardSecrets.actions.edit') }}</Button>
+                  <Button size="sm" variant="outline" :disabled="!cardAuth.hasPermission('PUT:/admin/card-secrets/:id') || secret.batch?.source === 'paiplus'" @click="openEditSecret(secret)">{{ t('admin.cardSecrets.actions.edit') }}</Button>
                 </TableCell>
               </TableRow>
             </TableBody>

@@ -32,3 +32,23 @@ type Transaction struct {
 func (Transaction) TableName() string {
 	return "wallet_transactions"
 }
+
+// SpendConfirmation stores only digests for the challenge, factor and session.
+type SpendConfirmation struct {
+	ID         uint      `gorm:"primaryKey"`
+	UserID     uint      `gorm:"index:idx_spend_customer_time,priority:1;not null"`
+	Session    string    `gorm:"size:64;index;not null"`
+	Scope      string    `gorm:"size:64;index;not null"`
+	Method     string    `gorm:"size:12;not null"`
+	Factor     string    `gorm:"size:64;not null"`
+	Code       string    `json:"-"`
+	Attempts   int       `gorm:"not null;default:0"`
+	CreatedAt  time.Time `gorm:"index:idx_spend_customer_time,priority:2"`
+	ExpiresAt  time.Time `gorm:"index;not null"`
+	ApprovedAt *time.Time
+	ConsumedAt *time.Time `gorm:"index"`
+	TOTPAnchor string     `gorm:"size:64"`
+	TOTPTag    string     `gorm:"size:64"`
+}
+
+func (SpendConfirmation) TableName() string { return "wallet_spend_confirmations" }

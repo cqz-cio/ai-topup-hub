@@ -1,4 +1,4 @@
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useUserAuthStore } from '../stores/userAuth'
 import { useI18n } from 'vue-i18n'
@@ -75,7 +75,13 @@ export function useForgot() {
     turnstileToken.value = ''
   }
 
+  const refreshProof = () => {
+    turnstileToken.value = ''
+    turnstileRef.value?.reset()
+  }
+
   const performSendCode = async () => {
+    if (sending.value || userAuthStore.loading) return
     error.value = ''
     if (!email.value) {
       error.value = t('auth.forgot.errors.emailRequired')
@@ -109,27 +115,32 @@ export function useForgot() {
       if (captchaProvider.value === 'image') {
         imageCaptchaRef.value?.refresh()
       }
-      if (captchaProvider.value === 'turnstile') {
-        turnstileRef.value?.reset()
-        turnstileToken.value = ''
-      }
     } finally {
+      refreshProof()
       sending.value = false
     }
   }
 
   const performReset = async () => {
+    if (sending.value || userAuthStore.loading) return
     error.value = ''
     if (!email.value || !code.value || !newPassword.value) return
+    if (!turnstileToken.value) {
+      error.value = t('auth.common.captchaRequired')
+      return
+    }
     try {
       await userAuthStore.forgotPassword({
         email: email.value,
         code: code.value,
-        new_password: newPassword.value
+        new_password: newPassword.value,
+        captcha_payload: getCaptchaPayload(),
       })
       router.push('/auth/login')
     } catch (err: any) {
       error.value = err.message || t('auth.forgot.errors.resetFailed')
+    } finally {
+      refreshProof()
     }
   }
 
@@ -139,6 +150,7 @@ export function useForgot() {
   onMounted(async () => {
     await appStore.loadConfig(true)
   })
+  onBeforeUnmount(() => clearInterval(timer))
 
   return {
     userAuthStore,

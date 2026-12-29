@@ -25,7 +25,10 @@
           <span class="text-foreground truncate max-w-[200px]">{{ getLocalizedText(post.title) }}</span>
         </nav>
 
-        <router-link :to="backLink" class="mobile-article-back"><ArrowLeft :size="17" />{{ backText }}</router-link>
+        <div class="article-mobile-toolbar">
+          <router-link :to="backLink" class="mobile-article-back"><ArrowLeft :size="17" />{{ backText }}</router-link>
+          <div :ref="setArticleSupportDock" class="article-support-host"></div>
+        </div>
         <Card
           class="ocean-article-card backdrop-blur-xl rounded-3xl p-8 md:p-12 shadow-2xl relative overflow-hidden">
           <!-- Featured Image -->
@@ -57,7 +60,9 @@
           </header>
 
           <!-- Post Content -->
-          <div v-html="processPublicHtmlForDisplay(readingContent)"
+          <IllustratedGuide v-if="hasIllustratedGuide(post.slug, readingContent)"
+            :key="post.slug" :html="processPublicHtmlForDisplay(readingContent)" />
+          <div v-else v-html="processPublicHtmlForDisplay(readingContent)"
             class="prose prose-lg max-w-none dark:prose-invert theme-prose">
           </div>
 
@@ -127,8 +132,10 @@ import { processPublicHtmlForDisplay } from '../utils/content'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import IllustratedGuide from './IllustratedGuide.vue'
+import { hasIllustratedGuide } from './illustratedGuide'
 import { useBlogDetail } from '../composables/useBlogDetail'
-import '../styles/blogRelatedProducts.css'
+import { setArticleSupportDock } from '../components/support/articleSupportDock'
 
 const { t } = useI18n()
 

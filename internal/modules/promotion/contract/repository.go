@@ -8,6 +8,7 @@ import (
 
 // ListFilter 定义管理端活动价列表的查询条件。
 type ListFilter struct {
+	Type       string
 	ID         uint
 	Name       string
 	ScopeRefID uint

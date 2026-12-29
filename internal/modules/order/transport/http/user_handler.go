@@ -240,12 +240,13 @@ func (h *UserHandler) GetOrderPaymentChannels(c *gin.Context) {
 		return
 	}
 
-	var user *userdomain.User
-	if h.users != nil {
-		user, _ = h.users.GetByID(uid)
-	}
-	if h.payments == nil {
+	if h.users == nil || h.payments == nil {
 		ginutil.RespondError(c, response.CodeInternal, "error.payment_fetch_failed", nil)
+		return
+	}
+	user, err := h.users.GetByID(uid)
+	if err != nil || user == nil || user.ID != uid {
+		ginutil.RespondError(c, response.CodeInternal, "error.payment_fetch_failed", err)
 		return
 	}
 	channels, err := h.payments.GetAvailableChannels(AvailablePaymentChannelFilter{

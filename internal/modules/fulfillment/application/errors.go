@@ -10,6 +10,7 @@ import (
 var (
 	ErrFulfillmentInvalid      = productcontract.ErrFulfillmentInvalid
 	ErrFulfillmentExists       = errors.New("fulfillment exists")
+	ErrManualDeliveryBlocked   = errors.New("automatic delivery or purchase requires verification")
 	ErrFulfillmentCreateFailed = errors.New("fulfillment create failed")
 	ErrFulfillmentNotAuto      = errors.New("fulfillment not auto")
 	ErrOrderNotFound           = orderapp.ErrOrderNotFound

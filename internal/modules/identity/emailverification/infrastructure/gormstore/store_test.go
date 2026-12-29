@@ -135,3 +135,26 @@ func TestCodeMustBeLatestAndUnexpiredAtConsumption(t *testing.T) {
 		}
 	}
 }
+
+func TestPurgeLegacyAndExpiredAcrossTimeZones(t *testing.T) {
+	store := newTestStore(t)
+	now := time.Now().UTC()
+	rows := []emailverificationdomain.Code{
+		{Email: "test@example.invalid", Code: "123456", ExpiresAt: now.Add(time.Hour)},
+		{Email: "test@example.invalid", Code: "h1.fixture-current", ExpiresAt: now.Add(time.Hour).In(time.FixedZone("West", -7*3600))},
+		{Email: "test@example.invalid", Code: "h1.fixture-expired", ExpiresAt: now.Add(-time.Hour).In(time.FixedZone("East", 8*3600))},
+	}
+	if err := store.db.Create(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := PurgeExpired(store.db, true); err != nil {
+		t.Fatal(err)
+	}
+	var remaining []emailverificationdomain.Code
+	if err := store.db.Find(&remaining).Error; err != nil || len(remaining) != 1 || remaining[0].ID != rows[1].ID {
+		t.Fatal("legacy/expiry cleanup", err, len(remaining))
+	}
+	if accepted, err := store.ApplyVerificationAttempt(rows[1].ID, true, now, 5); err != nil || !accepted {
+		t.Fatal("valid restored challenge rejected", err)
+	}
+}

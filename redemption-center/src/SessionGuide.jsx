@@ -1,6 +1,6 @@
 import './session-guide.css';
 
-export default function SessionGuide({ product }) {
+export default function SessionGuide({ product, preflight = false, standalone = false }) {
   if (product !== 'gpt') return null;
 
   return <section className="session-guide" aria-label="获取账号 Session 的操作步骤">
@@ -31,8 +31,10 @@ export default function SessionGuide({ product }) {
       <li>
         <span className="session-guide-number" aria-hidden="true">3</span>
         <div>
-          <h3>回到本页粘贴，再核验账号</h3>
-          <p>将复制的完整内容粘贴到下方输入框，点击“核验账号”。核验成功后，再核对邮箱与套餐，确认无误才提交充值。</p>
+          <h3>回到兑换页粘贴，再核验账号</h3>
+          <p>{preflight
+            ? `${standalone ? '关闭说明，验证卡密后，' : ''}将完整内容粘贴到${standalone ? '账号' : '下方'}输入框，阅读并同意预检说明，点击“开始账号预检”。预检通过后核对邮箱、套餐和订阅详情，再勾选确认并提交兑换。`
+            : '将复制的完整内容粘贴到下方输入框，点击“核验账号”。核验成功后，再核对邮箱与套餐，确认无误才提交充值。'}</p>
         </div>
       </li>
     </ol>

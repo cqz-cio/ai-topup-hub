@@ -71,7 +71,16 @@
             </div>
 
             <!-- 1. SKU 批发价 -->
-            <template v-if="selectedSku && hasSelectedSkuWholesalePrice">
+            <span v-if="selectedSku?.price_unavailable">{{ t('timedOffer.unavailable') }}</span>
+            <div v-else-if="selectedSku?.timed_offer" class="flex min-w-0 flex-col gap-2">
+              <SaleStrip v-if="liveOffer" :offer="liveOffer" detail />
+              <span v-if="liveOffer" class="text-xs font-semibold">{{ t('timedOffer.' + liveOffer.audience) }}</span>
+              <div class="flex flex-wrap items-baseline gap-2">
+                <strong class="text-2xl" :class="{ 'text-red-600': liveOffer }">{{ saleMoney(liveOffer ? selectedSku.effective_price_amount : selectedSku.timed_offer.regular, siteCurrency) }}</strong>
+                <del v-if="liveOffer" class="text-sm">{{ saleMoney(liveOffer.regular, siteCurrency) }}</del>
+              </div>
+            </div>
+            <template v-else-if="selectedSku && hasSelectedSkuWholesalePrice">
               <div class="flex flex-wrap items-baseline gap-3">
                 <span class="text-[40px] font-extrabold tabular-nums" :class="selectedSkuWholesaleFinalIsMember ? 'text-[color:var(--gold-strong)]' : 'text-[color:var(--teal-strong)]'">{{ formatPrice(selectedSkuWholesaleFinalPrice!, siteCurrency) }}</span>
                 <span class="font-semibold text-muted-foreground line-through">{{ formatPrice(selectedSku.price_amount, siteCurrency) }}</span>
@@ -254,6 +263,9 @@
 
 <script setup lang="ts">
 import { imageDimensions } from '../../utils/imageDimensions'
+import SaleStrip from '@/components/commerce/SaleStrip.vue'
+import { useLiveOffer } from '@/composables/useOfferExpiry'
+import { saleMoney } from '@/utils/timedOffer'
 import ProductPurchaseGuide from '../../components/product/ProductPurchaseGuide.vue'
 import GrokRelatedProducts from '../../components/product/GrokRelatedProducts.vue'
 import ProductContactButton from '../../components/product/ProductContactButton.vue'
@@ -313,6 +325,7 @@ const {
   mobileBarShowSkuPrice, mobileBarSkuPriceDisplay,
   mobileBarShowProductPromotionPrice, mobileBarProductPromotionPriceDisplay, mobileBarProductPriceDisplay,
 } = useProductDetail({ onLoaded: () => setupMobileBarObserver() })
+const liveOffer = useLiveOffer(() => selectedSku.value?.timed_offer)
 
 const stockPillTone = computed(() => {
   const variant = getStockBadgeVariant(product.value?.stock_status)

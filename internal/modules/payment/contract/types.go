@@ -16,6 +16,7 @@ type ListFilter struct {
 	CreatedTo    *time.Time
 	SkipCount    bool
 	Lightweight  bool
+	XRPayReview  bool
 }
 
 // ChannelListFilter 定义支付渠道查询条件。

@@ -289,6 +289,40 @@ func TestACGProcurementUnpaidOrderNeverPurchases(t *testing.T) {
 	}
 }
 
+func TestACGBooksReceiptInCNYAndKeepsOriginalUSDCeiling(t *testing.T) {
+	adapter := &acgProcurementAdapter{result: &upstream.CreateUpstreamOrderResp{OK: true, OrderNo: "FX-USD", Amount: "30.03", Currency: "USD", CNYRate: "6.70", Fulfillment: &upstream.UpstreamFulfillment{Type: "auto", Status: "delivered", Payload: "fixture"}}}
+	db, svc, proc, order := acgProcurementFixture(t, constants.OrderStatusPaid, adapter)
+	if err := db.Model(&orderdomain.OrderItem{}).Where("order_id = ?", order.ID).Updates(map[string]interface{}{
+		"quantity": 3, "cost_price": "66", "supplier_unit_cost": "10.10", "supplier_currency": "USD", "supplier_cny_rate": "6.55",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SubmitToUpstream(proc.ID); err != nil {
+		t.Fatal(err)
+	}
+	adapter.result.CNYRate = "7.8"
+	if err := svc.SubmitToUpstream(proc.ID); err != nil {
+		t.Fatal(err)
+	}
+	var purchase procurementdomain.Order
+	var item orderdomain.OrderItem
+	if err := db.First(&purchase, proc.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Where("order_id = ?", order.ID).First(&item).Error; err != nil {
+		t.Fatal(err)
+	}
+	if adapter.calls.Load() != 1 || adapter.request.Currency != "CNY" || adapter.request.MaxAmountCurrency != "USD" || adapter.request.MaxAmount != "30.30" {
+		t.Fatalf("incorrect purchase limit: %+v", adapter.request)
+	}
+	if purchase.UpstreamCurrency != "USD" || purchase.UpstreamAmount.Decimal.StringFixed(2) != "30.03" || purchase.CNYRate.String() != "6.7" || purchase.CostBasis != "supplier_rate" || purchase.CostCNY == nil || purchase.CostCNY.Decimal.StringFixed(2) != "201.20" {
+		t.Fatalf("incorrect receipt: %+v", purchase)
+	}
+	if item.CostTotal == nil || item.CostTotal.Decimal.StringFixed(2) != "201.20" || item.CostPrice.Decimal.StringFixed(2) != "67.07" || item.SupplierUnitCost.Decimal.StringFixed(2) != "10.10" {
+		t.Fatalf("incorrect item accounting: %+v", item)
+	}
+}
+
 func TestACGProcurementUncertainChargeCannotBeRetriedOrCanceled(t *testing.T) {
 	adapter := &acgProcurementAdapter{err: errors.New("response lost after charge")}
 	db, svc, proc, _ := acgProcurementFixture(t, constants.OrderStatusPaid, adapter)

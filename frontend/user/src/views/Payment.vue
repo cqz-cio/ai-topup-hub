@@ -55,6 +55,7 @@
         :action-to="backLink"
       />
 
+    <XRPayQueue v-else-if="payment.xrQueueView.value" :checkout="payment" />
     <PaymentResultPanel v-else-if="showResultView" :checkout="payment" />
 
       <div v-else-if="orderExpired || orderCanceled" class="space-y-6">
@@ -370,6 +371,7 @@
 import { useI18n } from 'vue-i18n'
 import { Copy, ExternalLink } from 'lucide-vue-next'
 import { pageAlertVariant, pageAlertToneClass } from '../utils/alerts'
+import XRPayQueue from '../components/payment/XRPayQueue.vue'
 import PaymentResultPanel from '../components/payment/PaymentResultPanel.vue'
 import PaymentPageHeading from '../components/payment/PaymentPageHeading.vue'
 import PaymentChannelSelector from '../components/payment/PaymentChannelSelector.vue'

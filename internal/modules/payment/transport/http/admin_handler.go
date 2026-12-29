@@ -37,6 +37,7 @@ type AdminPaymentListFilter struct {
 	CreatedTo    *time.Time
 	SkipCount    bool
 	Lightweight  bool
+	XRPayReview  bool
 }
 
 // AdminPaymentQuery 后台支付查询端口。
@@ -315,6 +316,7 @@ func buildAdminPaymentFilter(c *gin.Context, page, pageSize int) (AdminPaymentLi
 		ProviderType: strings.TrimSpace(c.Query("provider_type")),
 		ChannelType:  strings.TrimSpace(c.Query("channel_type")),
 		Status:       strings.TrimSpace(c.Query("status")),
+		XRPayReview:  c.Query("xrpay_review") == "1",
 		CreatedFrom:  createdFrom,
 		CreatedTo:    createdTo,
 	}, nil

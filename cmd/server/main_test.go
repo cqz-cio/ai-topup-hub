@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
@@ -61,6 +63,43 @@ func TestWeakRuntimeSecretNamesCoversEveryRootSecret(t *testing.T) {
 	want := []string{"app.secret_key", "jwt.secret", "user_jwt.secret"}
 	if got := weakRuntimeSecretNames(cfg); !reflect.DeepEqual(got, want) {
 		t.Fatalf("weak runtime secrets want %v got %v", want, got)
+	}
+}
+
+func TestVerificationKeyRequiredBeforeMigration(t *testing.T) {
+	t.Setenv("CREDENTIALS_DIRECTORY", "")
+	cfg := &config.Config{}
+	if validateVerificationKey(cfg) == nil {
+		t.Fatal("missing key accepted")
+	}
+	cfg.Security.VerificationHMACKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+	if err := validateVerificationKey(cfg); err != nil {
+		t.Fatal(err)
+	}
+	cfg.UserJWT.SecretKey = cfg.Security.VerificationHMACKey
+	if validateVerificationKey(cfg) == nil {
+		t.Fatal("reused login key accepted")
+	}
+}
+
+func TestVerificationKeyFromServiceCredential(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CREDENTIALS_DIRECTORY", dir)
+	cfg := &config.Config{}
+	if validateVerificationKey(cfg) == nil {
+		t.Fatal("missing service credential accepted")
+	}
+	const example = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+	if err := os.WriteFile(filepath.Join(dir, "wallet-verification-hmac"), []byte(example+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateVerificationKey(cfg); err != nil || cfg.Security.VerificationHMACKey != example {
+		t.Fatal("could not load valid service credential")
+	}
+	cfg = &config.Config{}
+	cfg.UserJWT.SecretKey = example
+	if validateVerificationKey(cfg) == nil {
+		t.Fatal("reused service credential accepted")
 	}
 }
 

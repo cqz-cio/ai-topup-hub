@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	cardstock "github.com/dujiao-next/internal/modules/cardsecret/contract"
 	fulfillmentcontract "github.com/dujiao-next/internal/modules/fulfillment/contract"
 	fulfillmentdomain "github.com/dujiao-next/internal/modules/fulfillment/domain"
 	externalidentitycontract "github.com/dujiao-next/internal/modules/identity/externalidentity/contract"
@@ -24,6 +25,8 @@ import (
 
 // Service 编排人工交付与自动交付。
 type Service struct {
+	stockClaims           StockClaims
+	stockIssuer           cardstock.StockIssuer
 	orderStore            ordercontract.Store
 	fulfillmentRepo       fulfillmentcontract.Store
 	orderQueue            ordercontract.Queue
@@ -120,8 +123,27 @@ func (s *Service) createManual(input CreateManualInput) (*fulfillmentdomain.Fulf
 	if order.ParentID == nil && len(order.Children) > 0 {
 		return nil, ErrFulfillmentInvalid
 	}
+	// Automatic orders require the audited handoff and procurement guards.
+	if input.AdminID != 0 {
+		for _, item := range order.Items {
+			if item.FulfillmentType != constants.FulfillmentTypeManual {
+				return nil, ErrFulfillmentInvalid
+			}
+		}
+	}
 	if order.Status != constants.OrderStatusPaid && order.Status != constants.OrderStatusFulfilling {
 		return nil, ErrOrderStatusInvalid
+	}
+	notice := order.HasDeliveryNotice()
+	targetStatus := constants.OrderStatusDelivered
+	if notice {
+		if input.AdminID == 0 || order.PaidAt == nil || order.RefundedAmount.IsPositive() {
+			return nil, ErrOrderStatusInvalid
+		}
+		if !hasManualDeliveryContent(input.Payload, deliveryData) {
+			return nil, ErrFulfillmentInvalid
+		}
+		targetStatus = constants.OrderStatusCompleted
 	}
 
 	now := time.Now()
@@ -165,7 +187,7 @@ func (s *Service) createManual(input CreateManualInput) (*fulfillmentdomain.Fulf
 			return ErrFulfillmentCreateFailed
 		}
 		if err := tx.Orders().UpdateFields(order.ID, map[string]interface{}{
-			"status":     constants.OrderStatusDelivered,
+			"status":     targetStatus,
 			"updated_at": now,
 		}); err != nil {
 			return ErrOrderUpdateFailed
@@ -183,6 +205,7 @@ func (s *Service) createManual(input CreateManualInput) (*fulfillmentdomain.Fulf
 		return nil, ErrFulfillmentCreateFailed
 	}
 	if s.orderQueue != nil {
+		// 交付通知按实际发货的子单发送。合单中的其他商品仍按原规则处理。
 		if order.ParentID != nil {
 			status, syncErr := orderapp.SyncParentStatus(s.orderStore, *order.ParentID, now)
 			if syncErr != nil {
@@ -196,7 +219,7 @@ func (s *Service) createManual(input CreateManualInput) (*fulfillmentdomain.Fulf
 				if status == "" {
 					status = constants.OrderStatusDelivered
 				}
-				if status != constants.OrderStatusCanceled {
+				if !notice && status != constants.OrderStatusCanceled {
 					if _, err := orderapp.EnqueueStatusEmailTaskIfEligible(s.orderStore, s.orderQueue, s.settingService, s.defaultEmailConfig, *order.ParentID, status); err != nil {
 						logger.Warnw("fulfillment_enqueue_status_email_failed",
 							"order_id", order.ID,
@@ -207,7 +230,7 @@ func (s *Service) createManual(input CreateManualInput) (*fulfillmentdomain.Fulf
 					}
 				}
 			}
-		} else {
+		} else if !notice {
 			if _, err := orderapp.EnqueueStatusEmailTaskIfEligible(s.orderStore, s.orderQueue, s.settingService, s.defaultEmailConfig, input.OrderID, constants.OrderStatusDelivered); err != nil {
 				logger.Warnw("fulfillment_enqueue_status_email_failed",
 					"order_id", order.ID,
@@ -215,6 +238,11 @@ func (s *Service) createManual(input CreateManualInput) (*fulfillmentdomain.Fulf
 					"status", constants.OrderStatusDelivered,
 					"error", err,
 				)
+			}
+		}
+		if notice {
+			if err := s.orderQueue.EnqueueStatusEmail(order.ID, constants.OrderStatusDelivered); err != nil {
+				logger.Warnw("manual_delivery_notice_enqueue_failed", "order_id", order.ID, "error", err)
 			}
 		}
 	}
@@ -261,8 +289,19 @@ func (s *Service) CreateAuto(orderID uint) (*fulfillmentdomain.Fulfillment, erro
 	}
 
 	now := time.Now()
+	stockPayload, err := s.mappedDelivery(order)
+	if err != nil {
+		return nil, err
+	}
 	var fulfillment *fulfillmentdomain.Fulfillment
 	err = s.orderStore.WithinTransaction(func(tx ordercontract.Transaction) error {
+		locked, err := tx.Orders().GetByIDForUpdate(orderID)
+		if err != nil {
+			return err
+		}
+		if locked == nil || locked.Status != constants.OrderStatusPaid || locked.RefundedAmount.IsPositive() {
+			return ErrOrderStatusInvalid
+		}
 		if _, found, err := tx.Fulfillments().FindByOrderIDForUpdate(orderID); err != nil {
 			return err
 		} else if found {
@@ -270,7 +309,11 @@ func (s *Service) CreateAuto(orderID uint) (*fulfillmentdomain.Fulfillment, erro
 		}
 
 		secretRepo := tx.CardSecrets()
-		reservedRows, err := secretRepo.ListByOrderAndStatus(orderID, cardsecretdomain.StatusReserved)
+		status := cardsecretdomain.StatusReserved
+		if order.Items[0].MappedStock {
+			status = cardsecretdomain.StatusIssuing
+		}
+		reservedRows, err := secretRepo.ListByOrderAndStatus(orderID, status)
 		if err != nil {
 			return err
 		}
@@ -296,7 +339,7 @@ func (s *Service) CreateAuto(orderID uint) (*fulfillmentdomain.Fulfillment, erro
 				reservedByKey[key] = cachedReserved[take:]
 			}
 
-			if len(selected) < item.Quantity {
+			if len(selected) < item.Quantity && !item.MappedStock {
 				need := item.Quantity - len(selected)
 				availableRows, err := secretRepo.ListAvailableByProduct(item.ProductID, item.SKUID, need)
 				if err != nil {
@@ -326,6 +369,12 @@ func (s *Service) CreateAuto(orderID uint) (*fulfillmentdomain.Fulfillment, erro
 		}
 
 		payload := strings.Join(secretLines, "\n")
+		if order.Items[0].MappedStock {
+			if stockPayload == "" {
+				return ErrFulfillmentInvalid
+			}
+			payload = stockPayload
+		}
 		fulfillment = &fulfillmentdomain.Fulfillment{
 			OrderID:     orderID,
 			Type:        constants.FulfillmentTypeAuto,
@@ -356,6 +405,8 @@ func (s *Service) CreateAuto(orderID uint) (*fulfillmentdomain.Fulfillment, erro
 			return nil, ErrOrderUpdateFailed
 		case errors.Is(err, ErrFulfillmentNotAuto):
 			return nil, ErrFulfillmentNotAuto
+		case errors.Is(err, ErrOrderStatusInvalid):
+			return nil, ErrOrderStatusInvalid
 		default:
 			return nil, ErrFulfillmentCreateFailed
 		}
@@ -524,6 +575,20 @@ func normalizeManualDeliveryPrimitive(raw interface{}) interface{} {
 	default:
 		return nil
 	}
+}
+
+func hasManualDeliveryContent(payload string, data jsonmap.JSON) bool {
+	note, _ := data["note"].(string)
+	if strings.TrimSpace(payload) != "" || strings.TrimSpace(note) != "" {
+		return true
+	}
+	entries, _ := data["entries"].([]jsonmap.JSON)
+	for _, item := range entries {
+		if value, _ := item["value"].(string); strings.TrimSpace(value) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func buildManualDeliveryPayload(data jsonmap.JSON) string {

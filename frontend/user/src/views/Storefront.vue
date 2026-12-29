@@ -4,8 +4,8 @@
     <section v-if="!catalogOnly" class="store-hero" aria-labelledby="store-title">
       <div class="hero-copy">
         <p class="commerce-eyebrow"><span class="hero-dot" aria-hidden="true"></span>{{ t('shopUi.heroEyebrow') }}</p>
-        <h1 id="store-title">{{ t('shopUi.heroTitle') }}<br /><span>{{ t('shopUi.heroAccent') }}</span></h1>
-        <p class="hero-description">{{ t('shopUi.heroDescription') }}</p>
+        <h1 id="store-title">{{ heroText('heroTitle') }}<br /><span>{{ heroText('heroAccent') }}</span></h1>
+        <p class="hero-description">{{ heroText('heroDescription') }}</p>
         <div class="hero-actions">
           <a href="#catalog-content" class="store-button is-primary">{{ t('shopUi.browse') }}<ArrowRight :size="17" aria-hidden="true" /></a>
           <RouterLink :to="authStore.isAuthenticated ? '/me/orders' : '/guest/orders'" class="store-text-link">{{ t('shopUi.lookupAction') }}<ArrowUpRight :size="16" aria-hidden="true" /></RouterLink>
@@ -114,11 +114,6 @@
       <div class="lookup-actions"><RouterLink to="/me/orders" class="store-button is-primary">{{ t('shopUi.memberOrders') }}<ArrowUpRight :size="16" aria-hidden="true" /></RouterLink><RouterLink to="/guest/orders" class="store-button">{{ t('shopUi.guestOrders') }}</RouterLink></div>
     </section>
     <p v-if="!catalogOnly" class="store-service-note"><Check :size="14" aria-hidden="true" />{{ t('shopUi.flowDescription') }}</p>
-    <AnnouncementModal
-      v-if="!catalogOnly && activeAnnouncement"
-      :announcement="activeAnnouncement"
-      v-model:visible="announcementVisible"
-    />
   </div>
 </template>
 
@@ -142,13 +137,13 @@ import { seoText } from '../utils/seo'
 import { rechargeCardIntro, resolveRechargeGuide, rechargeHtml, rewriteCatalogLinks } from '../utils/gptRecharge'
 import { pro100, pro100Products, pro100Price } from '../utils/pro100'
 import ProductDetailContent from '../components/product/ProductDetailContent.vue'
-import AnnouncementModal from '../components/AnnouncementModal.vue'
 import CodexCreditsSection from '../components/commerce/CodexCreditsSection.vue'
+import { offerDeadline, saleMoney, saleSaving } from '../utils/timedOffer'
+import { useOfferExpiry } from '../composables/useOfferExpiry'
 import StorefrontProductCard from '../components/commerce/StorefrontProductCard.vue'
 import OceanPriceSort from '../components/commerce/OceanPriceSort.vue'
 import { codexCreditPoints } from '../utils/codexCredits'
 import { matchesProductSearch } from '../utils/productSearch'
-import { useAnnouncement, type HomeAnnouncement } from '../composables/useAnnouncement'
 import { getImageUrl } from '../utils/image'
 import { getCatalogGlassCover } from '../utils/catalogGlass'
 import { warmCatalogImages } from '../utils/mediaLoading'
@@ -170,18 +165,14 @@ const { catalogOnly = false } = defineProps<{ catalogOnly?: boolean }>()
 const route = useRoute()
 const router = useRouter()
 const appStore = useAppStore()
+const heroText = (key: 'heroTitle' | 'heroAccent' | 'heroDescription') =>
+  t((appStore.isResellerTenant ? 'shopUi.resellerHero.' : 'shopUi.') + key)
 const gptRecharge = computed(() => resolveRechargeGuide(appStore.config?.catalog_links || {}))
 const gptRechargeHtml = computed(() => rechargeHtml(gptRecharge.value))
 const isRechargePage = computed(() => catalogOnly && route.params.slug === gptRecharge.value.categorySlug && !appStore.isResellerTenant)
 const isPro100Page = computed(() => catalogOnly && route.name === 'pro100-selection' && !appStore.isResellerTenant)
 const guideTitle = computed(() => isPro100Page.value ? pro100.title : isRechargePage.value ? gptRecharge.value.title : '')
 const pro100Guide = computed(() => rewriteCatalogLinks(pro100.guide, appStore.config?.catalog_links || {}))
-const { shouldShow } = useAnnouncement()
-const activeAnnouncement = computed<HomeAnnouncement | undefined>(() => appStore.config?.announcement)
-const announcementVisible = ref(false)
-watch(activeAnnouncement, (announcement) => {
-  announcementVisible.value = shouldShow(announcement)
-}, { immediate: true })
 const authStore = useUserAuthStore()
 const { t } = useI18n()
 const flowKeys = ['cart', 'checkout', 'payment', 'delivery'] as const
@@ -351,9 +342,13 @@ const cardProps = (product: StorefrontProduct) => ({
   selectionIntro: rechargeCardIntro(product, appStore.locale, appStore.isResellerTenant),
   fulfillmentType: product.fulfillment_type,
   purchaseType: product.purchase_type,
-  price: formattedPrice(product),
+  price: product.price_unavailable ? t('timedOffer.unavailable') : formattedPrice(product),
+  arrival: product.new_arrival,
+  offer: product.timed_offer,
+  regular: saleMoney(product.timed_offer?.regular, appStore.config?.currency),
+  saving: saleSaving(product.timed_offer?.regular, product.effective_price_amount, appStore.config?.currency),
   stock: stockLabel(product),
-  purchasable: canPurchase(product),
+  purchasable: !product.price_unavailable && canPurchase(product),
   multipleSkus: (product.skus?.length || 0) > 1,
 })
 const clearFilters = () => {
@@ -402,6 +397,18 @@ watch(() => authStore.token, () => {
   initialLoading.value = true
   void refreshProducts()
 })
+useOfferExpiry(
+  () => products.value.map(p => p.timed_offer && offerDeadline(p.timed_offer)),
+  () => {
+    for (const product of products.value) {
+      if (!product.timed_offer || offerDeadline(product.timed_offer) > Date.now()) continue
+      product.effective_price_amount = product.timed_offer.regular
+      product.promotion_price_amount = undefined
+      product.timed_offer = undefined
+    }
+    void refreshProducts()
+  },
+)
 const refreshOnFocus = () => {
   if (document.visibilityState === 'visible') void refreshProducts()
 }
@@ -419,7 +426,7 @@ const copyWechat = async () => {
 }
 const catalogSeoDescription = computed(() => {
   if (isPro100Page.value) return pro100.seoDescription
-  if (isRechargePage.value) return gptRecharge.value.summary
+  if (isRechargePage.value) return gptRecharge.value.seoDescription
   if (!catalogOnly) return undefined
   if (!currentCategory.value) return pageDescription(appStore.isResellerTenant ? 'resellerProducts' : 'products')
   const saved = seoText(currentCategory.value.seo_meta?.description, appStore.locale)
@@ -432,14 +439,14 @@ usePageSeo({
   image: () => seoText(currentCategory.value?.seo_meta?.og_image, appStore.locale) || currentCategory.value?.icon || '',
   imageWidth: () => Number(currentCategory.value?.seo_meta?.og_image_width) || 0,
   imageHeight: () => Number(currentCategory.value?.seo_meta?.og_image_height) || 0,
-  imageAlt: () => guideTitle.value || (catalogOnly ? (categoryHeading.value || t('shopUi.productsTitle')) : t('shopUi.heroTitle') + t('shopUi.heroAccent')),
+  imageAlt: () => guideTitle.value || (catalogOnly ? (categoryHeading.value || t('shopUi.productsTitle')) : heroText('heroTitle') + heroText('heroAccent')),
   canonicalPath: () => isPro100Page.value ? pro100.path : currentCategory.value?.slug ? '/categories/' + currentCategory.value.slug : catalogOnly ? route.path : '/',
 })
 useHead(() => {
   if (!catalogOnly && !appStore.isResellerTenant) {
     const origin = String(appStore.config?.brand?.site_url || window.location.origin).replace(/\/+$/, '')
     return { script: [{ key: 'home-page', type: 'application/ld+json', innerHTML: schemaJSON({
-      '@context': 'https://schema.org', '@type': 'WebPage', name: t('shopUi.heroTitle') + t('shopUi.heroAccent'),
+      '@context': 'https://schema.org', '@type': 'WebPage', name: heroText('heroTitle') + heroText('heroAccent'),
       url: origin + '/', description: seoText(appStore.config?.seo?.description, appStore.locale), inLanguage: appStore.locale,
       isPartOf: { '@id': origin + '/#website' }, about: { '@id': origin + '/#organization' },
     }) }] }

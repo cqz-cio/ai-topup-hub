@@ -9,12 +9,26 @@ import (
 	"github.com/dujiao-next/internal/modules/cart/contract"
 	"github.com/dujiao-next/internal/modules/cart/domain"
 	productdomain "github.com/dujiao-next/internal/modules/catalog/product/domain"
+	memberdomain "github.com/dujiao-next/internal/modules/memberlevel/domain"
 	promotionapp "github.com/dujiao-next/internal/modules/promotion/application"
 	promotioncontract "github.com/dujiao-next/internal/modules/promotion/contract"
+	"github.com/dujiao-next/internal/shared/money"
+
+	"github.com/shopspring/decimal"
 )
+
+// CustomerPricing resolves the regular price for this cart owner.
+type CustomerPricing interface {
+	ResolveUserPrice(userID, productID, skuID uint) (*money.Amount, error)
+	GetUserLevel(userID uint) (*memberdomain.MemberLevel, error)
+	ResolveMemberPriceChecked(levelID, productID, skuID uint, base decimal.Decimal) (decimal.Decimal, error)
+}
+
+func (s *Service) WithPricing(pricing CustomerPricing) *Service { s.pricing = pricing; return s }
 
 // Service 购物车服务。
 type Service struct {
+	pricing        CustomerPricing
 	cartRepo       contract.Repository
 	productRepo    contract.ProductReader
 	productSKURepo contract.SKUReader
@@ -83,12 +97,49 @@ func (s *Service) ListByUser(userID uint) ([]ItemDetail, error) {
 		priceCarrier := *product
 		priceCarrier.PriceAmount = sku.PriceAmount
 		unitPrice := sku.PriceAmount
-		if promotionService != nil {
-			_, discounted, err := promotionService.ApplyPromotion(&priceCarrier, item.Quantity)
+		original := sku.PriceAmount
+		rules, err := promotionService.GetProductPromotions(product.ID)
+		if err != nil {
+			return nil, err
+		}
+		sale := promotionapp.SelectMargin(rules, time.Now())
+		var personal *money.Amount
+		if s.pricing != nil {
+			personal, err = s.pricing.ResolveUserPrice(userID, product.ID, sku.ID)
 			if err != nil {
 				return nil, err
 			}
-			unitPrice = discounted
+		}
+		if personal != nil {
+			original, unitPrice = *personal, *personal
+		} else {
+			if sale == nil {
+				_, unitPrice, err = promotionService.Match(&priceCarrier, item.Quantity, rules)
+				if err != nil {
+					return nil, err
+				}
+			}
+			if s.pricing != nil {
+				level, err := s.pricing.GetUserLevel(userID)
+				if err != nil {
+					return nil, err
+				}
+				if level != nil && level.IsActive {
+					base, err := s.pricing.ResolveMemberPriceChecked(level.ID, product.ID, sku.ID, unitPrice.Decimal)
+					if err != nil {
+						return nil, err
+					}
+					unitPrice = money.FromDecimal(base)
+				}
+			}
+		}
+		if sale != nil {
+			original = unitPrice
+			price, err := promotionapp.QuoteMargin(sale, product, sku, original.Decimal)
+			if err != nil {
+				return nil, err
+			}
+			unitPrice = money.FromDecimal(price)
 		}
 
 		fulfillmentType := strings.TrimSpace(product.FulfillmentType)
@@ -102,7 +153,7 @@ func (s *Service) ListByUser(userID uint) ([]ItemDetail, error) {
 			Quantity:        item.Quantity,
 			FulfillmentType: fulfillmentType,
 			UnitPrice:       unitPrice,
-			OriginalPrice:   sku.PriceAmount,
+			OriginalPrice:   original,
 			Currency:        currency,
 			Product:         product,
 			SKU:             sku,

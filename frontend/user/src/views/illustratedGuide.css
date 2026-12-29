@@ -1,0 +1,128 @@
+/* Article content stays usable as links and headings before the Vue app takes over. */
+.ocean-article-card:has(.gg-article) > header { padding-bottom: 20px; margin-bottom: 20px; }
+.ocean-article-card:has(.gg-article) > header > div { margin-bottom: 14px; }
+.ocean-article-card:has(.gg-article) > header h1 { font-size: clamp(28px, 3vw, 40px); margin-bottom: 12px; line-height: 1.26; }
+.ocean-article-card:has(.gg-article) .article-summary { font-size: 17px; line-height: 1.65; }
+.gg-body .gg-article {
+  --guide-teal: #006f68;
+  --guide-blue: #00557b;
+  --guide-ink: #102e31;
+  --guide-size: 34px;
+  color: var(--guide-ink);
+  font-size: 17px;
+  line-height: 1.78;
+  overflow-wrap: anywhere;
+}
+.gg-body .gg-article :is(p, ul, ol, li, h2, h3, blockquote) { margin: 0; color: inherit; }
+.gg-body .gg-article p + p, .gg-body .gg-article li + li { margin-top: .68em; }
+.gg-body .gg-article :is(ol, ul) { padding-left: 1.28em; margin-block: 12px; }
+.gg-body .gg-article li::marker { color: var(--guide-teal); font-weight: 800; }
+.gg-body .gg-article h2[id] { scroll-margin-top: 96px; font-weight: 800; line-height: 1.36; letter-spacing: -.02em; font-size: 28px; margin: 36px 0 15px; }
+.gg-body .gg-article h3 { font-weight: 800; font-size: 22px; line-height: 1.46; margin-bottom: 8px; }
+.gg-body .gg-article :is(strong, mark) {
+  color: #073e3f; font-weight: 800; background: #b8f2eb;
+  padding: .05em .22em; border-radius: 4px; box-decoration-break: clone; -webkit-box-decoration-break: clone;
+}
+.gg-body .gg-article .gg-term { white-space: nowrap; }
+.gg-body .gg-article a {
+  color: var(--guide-blue); font-weight: 700; text-decoration: none;
+  padding: .08em .28em; background: #d8f3ff; border-radius: 5px;
+  box-decoration-break: clone; -webkit-box-decoration-break: clone;
+}
+.gg-body .gg-article a:focus-visible, .gg-viewer button:focus-visible { outline: 3px solid #0962c0; outline-offset: 3px; }
+.gg-body .gg-article a::after, .gg-body .gg-alert::before, .gg-body .gg-help::before {
+  content: ""; display: inline-block; vertical-align: -.12em; width: 1em; height: 1em;
+  background: currentColor; mask: url("./ggArrowRight.svg") center / contain no-repeat;
+  margin-left: .22em; flex: none;
+}
+.gg-body .gg-article a[href^="https:"]::after { mask-image: url("./ggArrowUpRight.svg"); }
+.gg-body .gg-nav {
+  display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 4px; margin: 20px 0 26px;
+  padding: 4px; background: rgb(255 255 255 / 63%); border: 1px solid rgb(0 98 112 / 19%); border-radius: 14px;
+}
+.gg-body .gg-nav.gg-four { grid-template-columns: repeat(4,minmax(0,1fr)); }
+.gg-body .gg-nav a {
+  display: flex; align-items: center; justify-content: center; color: #0e4847;
+  min-height: 44px; line-height: 1.3; text-align: center; background: transparent;
+  border-radius: 10px; padding: 6px 3px; font-size: 16px; white-space: nowrap;
+}
+.gg-body .gg-nav a[aria-current] { color: white; background: var(--guide-teal); }
+.gg-body .gg-nav a[aria-current]::after { content: none; }
+.gg-body .gg-hint { font-size: 14px; color: #375c63; margin: 14px 0; }
+.gg-body .gg-flow { margin-block: 20px; position: relative; }
+.gg-body .gg-step {
+  display: grid; position: relative; align-items: start;
+  grid-template-columns: var(--guide-size) minmax(0, .84fr) minmax(0, 1.06fr);
+  gap: 16px; padding: 0 0 26px;
+}
+.gg-body .gg-step::before {
+  content: ""; position: absolute; top: calc(var(--guide-size) + 4px); left: calc(var(--guide-size) / 2);
+  bottom: 4px; width: 1px; background: #338787;
+}
+.gg-body .gg-step:last-child { padding-bottom: 0; }
+.gg-body .gg-step:last-child::before { background: linear-gradient(#338787, transparent); }
+.gg-body .gg-number {
+  color: #fff; background: var(--guide-teal); font-size: 18px; border-radius: 50%; font-weight: 800;
+  display: grid; width: var(--guide-size); height: var(--guide-size); place-items: center; line-height: 1;
+}
+.gg-body .gg-copy { min-width: 0; }
+.gg-body .gg-article a.gg-image {
+  position: relative; display: block; align-self: start; cursor: zoom-in; background: white; overflow: hidden;
+  border: 1px solid rgb(3 45 57 / 16%); border-radius: 15px; box-shadow: 0 2px 5px #1839460b; padding: 0;
+}
+.gg-body .gg-article .gg-image img {
+  display: block; object-fit: contain; width: 100%; max-width: none; height: auto;
+  background: #fff; margin: 0; padding: 2% 2% 5%; border: 0; box-shadow: none; border-radius: 0;
+}
+.gg-body .gg-article a.gg-image::after {
+  position: absolute; bottom: 4px; right: 4px; height: 24px; width: 24px; border-radius: 6px; margin: 0;
+  background: #ffffffed url("./ggMaximize2.svg") center / 16px no-repeat; mask: none; box-shadow: 0 1px 6px #1232;
+}
+.gg-body .gg-article .gg-alert, .gg-body .gg-article .gg-help {
+  display: flex; align-items: center; gap: 10px; color: #8a3906; background: #fff0c9; border-radius: 11px;
+  padding: 11px 16px; font-size: 16px; font-weight: 750; line-height: 1.55; margin-block: 18px;
+}
+.gg-body .gg-step > .gg-alert { grid-column: 2 / -1; margin: 0; }
+.gg-body .gg-alert::before, .gg-body .gg-help::before { margin: 0; width: 23px; height: 23px; mask-image: url("./ggShieldCheck.svg"); color: #b74b00; }
+.gg-body .gg-article .gg-help { color: var(--guide-blue); background: #d3f1ff; }
+.gg-body .gg-help::before { color: currentColor; mask-image: url("./ggCircleHelp.svg"); }
+.gg-body .gg-article .gg-help a { background: transparent; padding: 0; }
+.gg-body .gg-article blockquote { margin-block: 16px; background: #ecf8fb; border-left: 4px solid #117d82; padding: 14px 18px; font-style: normal; border-radius: 0 10px 10px 0; }
+@media (hover: hover) {
+  .gg-body .gg-article a:not(.gg-image):hover { background: #006f68; color: white; }
+  .gg-body .gg-article a.gg-image:hover { border-color: #00796e; }
+}
+@media (max-width: 767px) {
+  .ocean-article-card:has(.gg-article) > header h1 { font-size: 25px; }
+  .ocean-article-card:has(.gg-article) .article-summary { font-size: 15px; }
+  .gg-body .gg-article { --guide-size: 28px; font-size: 16px; line-height: 1.7; }
+  .gg-body .gg-article h2[id] { font-size: 23px; margin: 29px 0 12px; }
+  .gg-body .gg-article h3 { font-size: 19px; margin-bottom: 6px; }
+  .gg-body .gg-nav { margin: 16px 0 20px; gap: 3px; }
+  .gg-body .gg-nav.gg-four { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .gg-body .gg-nav a { font-size: 14px; min-height: 42px; }
+  .gg-body .gg-step { grid-template-columns: var(--guide-size) minmax(0,1fr); gap: 10px; padding-bottom: 22px; }
+  .gg-body .gg-number { font-size: 16px; }
+  .gg-body .gg-article .gg-image { grid-column: 2; }
+  .gg-body .gg-article .gg-alert, .gg-body .gg-article .gg-help { padding: 10px 11px; gap: 8px; font-size: 15px; }
+  .gg-body .gg-step > .gg-alert { margin: 3px 0 0; }
+  .gg-body .gg-alert::before, .gg-body .gg-help::before { width: 19px; height: 19px; }
+}
+@media (max-width: 380px) {
+  .gg-body .gg-article { --guide-size: 25px; font-size: 15px; }
+  .gg-body .gg-article .gg-nav a { font-size: 13px; padding-inline: 1px; }
+  .gg-body .gg-article .gg-nav a::after { margin-left: 1px; width: 11px; }
+  .gg-body .gg-step { column-gap: 7px; }
+  .gg-body .gg-article .gg-alert, .gg-body .gg-article .gg-help { font-size: 14px; }
+}
+html:has(dialog.gg-viewer[open]) { overflow: hidden; }
+dialog.gg-viewer { position: fixed; inset: 0; margin: auto; padding: 0; border: 0; background: #fff; color: #113939;
+  border-radius: 16px; width: min(1100px, 96vw); max-width: none; max-height: 94dvh; }
+.gg-viewer::backdrop { background: rgb(6 28 36 / 76%); }
+.gg-window { display: flex; flex-direction: column; max-height: 92dvh; }
+.gg-tools { display: flex; flex: none; padding: 6px 9px 6px 16px; align-items: center; gap: 6px; background: #e5faf7; font-size: 15px; line-height: 1.4; font-weight: 700; }
+#gg-caption { flex: 1; }
+.gg-tools button { background: white; cursor: pointer; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 10px; flex: none; }
+.gg-canvas { min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.gg-canvas img { cursor: zoom-in; display: block; width: 100%; height: auto; max-height: 74dvh; object-fit: contain; }
+.gg-canvas.gg-zoomed img { cursor: zoom-out; max-width: none; max-height: none; width: 200%; }

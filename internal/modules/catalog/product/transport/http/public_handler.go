@@ -155,7 +155,7 @@ func (h *PublicHandler) GetProducts(c *gin.Context) {
 		return
 	}
 	for i := range products {
-		item, derr := h.decoratePublicProductForTenant(&products[i], h.promotions, tenant, resellerBatch, level)
+		item, derr := h.decorateForCustomer(&products[i], tenant, resellerBatch, level, userPrices)
 		if derr != nil {
 			if errors.Is(derr, productcontract.ErrResellerProductNotListed) {
 				continue
@@ -163,7 +163,6 @@ func (h *PublicHandler) GetProducts(c *gin.Context) {
 			ginutil.RespondError(c, response.CodeInternal, "error.product_fetch_failed", derr)
 			return
 		}
-		applyUserProductPrices(&item, userPrices, resolvePublicDisplaySKUID(&products[i]))
 		decorated = append(decorated, item)
 	}
 
@@ -179,7 +178,11 @@ func (h *PublicHandler) GetProductBySlug(c *gin.Context) {
 	if !ok {
 		return
 	}
-	decorated, skuID, err := h.readPublicProduct(c.Request.Context(), tenantFromRequest(c), c.Param("slug"), level)
+	userPrices, ok := h.userPricesForRequest(c)
+	if !ok {
+		return
+	}
+	decorated, _, err := h.readPublicProduct(c.Request.Context(), tenantFromRequest(c), c.Param("slug"), level, userPrices)
 	if err != nil {
 		if errors.Is(err, productcontract.ErrNotFound) || errors.Is(err, productcontract.ErrResellerProductNotListed) {
 			ginutil.RespondError(c, response.CodeNotFound, "error.product_not_found", nil)
@@ -188,12 +191,6 @@ func (h *PublicHandler) GetProductBySlug(c *gin.Context) {
 		}
 		return
 	}
-
-	userPrices, ok := h.userPricesForRequest(c)
-	if !ok {
-		return
-	}
-	applyUserProductPrices(&decorated, userPrices, skuID)
 
 	response.Success(c, decorated)
 }
@@ -238,7 +235,7 @@ func (h *PublicHandler) ReadAnonymousProduct(ctx context.Context, slug string) (
 	if !ok {
 		tenant = reseller.MainTenantContext("")
 	}
-	result, _, err := h.readPublicProduct(ctx, tenant, slug, nil)
+	result, _, err := h.readPublicProduct(ctx, tenant, slug, nil, nil)
 	return result, err
 }
 
@@ -301,7 +298,7 @@ func (h *PublicHandler) ListAnonymousProducts(ctx context.Context, category stri
 	return items, total, nil
 }
 
-func (h *PublicHandler) readPublicProduct(ctx context.Context, tenant reseller.TenantContext, slug string, level *memberleveldomain.MemberLevel) (productpresenter.Product, uint, error) {
+func (h *PublicHandler) readPublicProduct(ctx context.Context, tenant reseller.TenantContext, slug string, level *memberleveldomain.MemberLevel, prices map[[2]uint]money.Amount) (productpresenter.Product, uint, error) {
 	empty := productpresenter.Product{}
 	if resolver, ok := h.products.(interface{ ResolvePublicSlug(string) (string, error) }); ok {
 		canonical, err := resolver.ResolvePublicSlug(slug)
@@ -329,7 +326,7 @@ func (h *PublicHandler) readPublicProduct(ctx context.Context, tenant reseller.T
 			return empty, 0, err
 		}
 	}
-	result, err := h.decoratePublicProductForTenant(product, h.promotions, tenant, batch, level)
+	result, err := h.decorateForCustomer(product, tenant, batch, level, prices)
 	if err != nil {
 		return empty, 0, err
 	}

@@ -60,6 +60,7 @@ func (Order) TableName() string {
 func (o *Order) StripCostPrice() {
 	for i := range o.Items {
 		o.Items[i].CostPrice = money.Amount{}
+		o.Items[i].CostTotal = nil
 	}
 	for i := range o.Children {
 		o.Children[i].StripCostPrice()
@@ -92,4 +93,21 @@ func (o *Order) TruncateFulfillmentPayload() {
 	for i := range o.Children {
 		o.Children[i].TruncateFulfillmentPayload()
 	}
+}
+
+// DeliveryNoticeFlag is written by checkout in the immutable SKU snapshot.
+// Never infer the recipient or the opt-in from a customer-supplied form field.
+const DeliveryNoticeFlag = "manual_delivery_notice"
+const DeliveryNoticeEmail = "订单邮箱"
+
+func (o *Order) HasDeliveryNotice() bool {
+	if o == nil {
+		return false
+	}
+	for _, item := range o.Items {
+		if item.FulfillmentType == "manual" && item.SKUSnapshotJSON[DeliveryNoticeFlag] == true {
+			return true
+		}
+	}
+	return false
 }

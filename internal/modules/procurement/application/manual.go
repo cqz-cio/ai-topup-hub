@@ -84,6 +84,7 @@ func (s *Service) CancelManual(id uint) error {
 
 	// 已交付/已退款的不能取消
 	if procOrder.Status == constants.ProcurementStatusFulfilled ||
+		procOrder.Status == constants.ProcurementStatusManualDelivered ||
 		procOrder.Status == constants.ProcurementStatusCompleted ||
 		procOrder.Status == constants.ProcurementStatusPartiallyRefunded ||
 		procOrder.Status == constants.ProcurementStatusRefunded ||

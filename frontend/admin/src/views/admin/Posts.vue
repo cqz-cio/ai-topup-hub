@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useAdminAuthStore } from '@/stores/auth'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
@@ -23,6 +24,7 @@ import { notifyError } from '@/utils/notify'
 import { confirmAction } from '@/utils/confirm'
 import { useFormValidation, rules } from '@/composables/useFormValidation'
 
+const auth = useAdminAuthStore()
 interface RelatedProductRef {
   id: number
   slug: string
@@ -88,7 +90,11 @@ const productSearchResults = ref<RelatedProductRef[]>([])
 const productSearchLoading = ref(false)
 let productSearchTimer: ReturnType<typeof setTimeout> | null = null
 
+const relatedReady = ref(false)
+let searchVersion = 0
 const resetRelatedProductsState = () => {
+  ++searchVersion
+  relatedReady.value = true
   relatedProducts.value = []
   productSearch.value = ''
   productSearchResults.value = []
@@ -96,17 +102,22 @@ const resetRelatedProductsState = () => {
 }
 
 const fetchPostRelatedProducts = async (postId: number) => {
+  const version = editorVersion
+  relatedReady.value = false
   try {
     const res = await adminAPI.getPostRelatedProducts(postId)
-    relatedProducts.value = (res.data.data || []) as RelatedProductRef[]
+    if (version !== editorVersion || form.id !== postId || !Array.isArray(res.data.data)) return
+    relatedProducts.value = res.data.data as RelatedProductRef[]
     form.product_ids = relatedProducts.value.map((p) => p.id)
+    relatedReady.value = true
   } catch {
-    relatedProducts.value = []
-    form.product_ids = []
+    // Omit product_ids on save if existing links could not be loaded.
+    if (version === editorVersion) relatedReady.value = false
   }
 }
 
 const runProductSearch = async () => {
+  const version = ++searchVersion
   const keyword = productSearch.value.trim()
   if (!keyword) {
     productSearchResults.value = []
@@ -116,6 +127,7 @@ const runProductSearch = async () => {
   productSearchLoading.value = true
   try {
     const res = await adminAPI.getProducts({ search: keyword, page: 1, page_size: 20 })
+    if (version !== searchVersion) return
     const list = (res.data.data || []) as AdminProduct[]
     productSearchResults.value = list.map((p) => ({
       id: p.id,
@@ -124,13 +136,14 @@ const runProductSearch = async () => {
       image: p.images?.[0],
     }))
   } catch {
-    productSearchResults.value = []
+    if (version === searchVersion) productSearchResults.value = []
   } finally {
-    productSearchLoading.value = false
+    if (version === searchVersion) productSearchLoading.value = false
   }
 }
 
 watch(productSearch, () => {
+  ++searchVersion
   if (productSearchTimer) clearTimeout(productSearchTimer)
   productSearchTimer = setTimeout(runProductSearch, 300)
 })
@@ -156,7 +169,9 @@ const getCurrentLangName = () => {
   return languages.value.find((item) => item.code === currentLang.value)?.name || t('admin.common.lang.zhCN')
 }
 
+let listVersion = 0
 const fetchPosts = async () => {
+  const version = ++listVersion
   loading.value = true
   try {
     const res = await adminAPI.getPosts({
@@ -164,14 +179,15 @@ const fetchPosts = async () => {
       page_size: pagination.page_size,
       type: currentTab.value,
     })
+    if (version !== listVersion) return
     posts.value = res.data.data || []
     if (res.data.pagination) {
       Object.assign(pagination, res.data.pagination)
     }
   } catch {
-    posts.value = []
+    if (version === listVersion) posts.value = []
   } finally {
-    loading.value = false
+    if (version === listVersion) loading.value = false
   }
 }
 
@@ -245,7 +261,9 @@ const changePageSize = (size: number) => {
   fetchPosts()
 }
 
+let editorVersion = 0
 const openCreateModal = () => {
+  ++editorVersion
   isEditing.value = false
   currentLang.value = 'zh-CN'
   clearErrors()
@@ -266,6 +284,8 @@ const openCreateModal = () => {
 }
 
 const openEditModal = (post: AdminPost) => {
+  ++editorVersion
+  if (!auth.hasPermission('PUT:/admin/posts/:id')) return
   isEditing.value = true
   currentLang.value = 'zh-CN'
   resetRelatedProductsState()
@@ -288,24 +308,27 @@ const openEditModal = (post: AdminPost) => {
 }
 
 const closeModal = () => {
+  ++editorVersion
   showModal.value = false
   clearErrors()
 }
 
 const handleSubmit = async () => {
+  if (submitting.value) return
+  const version = editorVersion
   if (!validate({ slug: form.slug, type: form.type, title: form.title['zh-CN'] } as Record<string, unknown>)) return
   submitting.value = true
   try {
     const { product_ids, ...rest } = form
     const payload: Partial<AdminPost> & { product_ids?: number[] } = { ...rest }
     payload.category_id = form.type === 'blog' ? form.category_id : null
-    payload.product_ids = form.type === 'blog' ? [...product_ids] : []
+    if (relatedReady.value) payload.product_ids = form.type === 'blog' ? [...product_ids] : []
     if (isEditing.value) {
       await adminAPI.updatePost(form.id, payload)
     } else {
       await adminAPI.createPost(payload)
     }
-    closeModal()
+    if (version === editorVersion) closeModal()
     fetchPosts()
   } catch (err) {
     notifyError(t('admin.posts.errors.operationFailed', { message: (err as Error).message || '' }))
@@ -326,11 +349,13 @@ const handleDelete = async (post: AdminPost) => {
 }
 
 const openEditById = async (rawId: unknown) => {
+  const version = ++editorVersion
+  if (!auth.hasPermission('PUT:/admin/posts/:id')) return
   const id = Number(rawId)
   if (!Number.isFinite(id) || id <= 0) return
   try {
     const res = await adminAPI.getPost(id)
-    openEditModal(res.data.data)
+    if (version === editorVersion && res.data.data?.id === id) openEditModal(res.data.data)
   } catch (err) {
     notifyError(t('admin.posts.errors.operationFailed', { message: (err as Error).message || '' }))
   }
@@ -367,7 +392,7 @@ watch(
   <div class="space-y-6">
     <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <h1 class="text-2xl font-semibold">{{ t('admin.posts.title') }}</h1>
-      <Button size="sm" class="w-full gap-2 sm:w-auto" @click="openCreateModal">
+      <Button size="sm" class="w-full gap-2 sm:w-auto" :disabled="!auth.hasPermission('POST:/admin/posts')" @click="openCreateModal">
         <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
         </svg>
@@ -434,12 +459,12 @@ watch(
             <TableCell class="min-w-[180px] px-6 py-4 text-xs text-muted-foreground">{{ formatDate(post.created_at) }}</TableCell>
             <TableCell class="min-w-[140px] px-6 py-4 text-right">
               <div class="flex items-center justify-end gap-2">
-                <Button size="icon-sm" variant="outline" @click="openEditModal(post)">
+                <Button size="icon-sm" variant="outline" :disabled="!auth.hasPermission('PUT:/admin/posts/:id')" @click="openEditModal(post)">
                   <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
                   </svg>
                 </Button>
-                <Button size="icon-sm" variant="destructive" @click="handleDelete(post)">
+                <Button size="icon-sm" variant="destructive" :disabled="!auth.hasPermission('DELETE:/admin/posts/:id')" @click="handleDelete(post)">
                   <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
                   </svg>
@@ -577,7 +602,7 @@ watch(
                 {{ t('admin.posts.form.relatedProductsEmpty') }}
               </p>
 
-              <Input v-model="productSearch" :placeholder="t('admin.posts.form.relatedProductsSearch')" />
+              <Input :disabled="!relatedReady" v-model="productSearch" :placeholder="t('admin.posts.form.relatedProductsSearch')" />
               <div v-if="productSearch.trim()" class="mt-2 max-h-60 overflow-y-auto rounded-md border border-border">
                 <div v-if="productSearchLoading" class="px-3 py-3 text-center text-xs text-muted-foreground">
                   ...

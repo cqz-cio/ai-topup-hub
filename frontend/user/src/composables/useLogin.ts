@@ -47,12 +47,12 @@ export function useLogin() {
   const showPassword = ref(false)
   const rememberMe = ref(true)
 
-  const resumeGoogleRedirect2FAOnMount = shouldResumeGoogleRedirect2FA(
+  const resumeRedirect2FAOnMount = shouldResumeGoogleRedirect2FA(
     route.query.google2fa,
     userAuthStore.challengeToken,
-  )
+  ) || (route.query.tg2fa === '1' && !!userAuthStore.challengeToken)
   const step = ref<'password' | 'totp'>(
-    resumeGoogleRedirect2FAOnMount ? 'totp' : 'password',
+    resumeRedirect2FAOnMount ? 'totp' : 'password',
   )
   const totpMode = ref<'code' | 'recovery'>('code')
   const totpCode = ref('')
@@ -223,6 +223,10 @@ export function useLogin() {
   const cancel2FA = () => {
     stopChallengeCountdown()
     userAuthStore.clearChallenge()
+    if (resumeRedirect2FAOnMount && window.location.hostname === 'www.qzweb.cloud') {
+      window.location.reload()
+      return
+    }
     step.value = 'password'
     totpCode.value = ''
     recoveryCode.value = ''
@@ -430,12 +434,7 @@ export function useLogin() {
     win[telegramCallbackName] = handleTelegramAuth
     renderTelegramWidget()
 
-    const resumeTelegram2FA = route.query.tg2fa === '1' && userAuthStore.challengeToken
-    const resumeGoogle2FA = shouldResumeGoogleRedirect2FA(
-      route.query.google2fa,
-      userAuthStore.challengeToken,
-    )
-    if (resumeTelegram2FA || resumeGoogle2FA) {
+    if (resumeRedirect2FAOnMount && userAuthStore.challengeToken) {
       enter2FAStep()
       const nextQuery = { ...route.query }
       delete nextQuery.tg2fa

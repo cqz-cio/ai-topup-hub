@@ -5,13 +5,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dujiao-next/internal/constants"
 	fulfillmentdomain "github.com/dujiao-next/internal/modules/fulfillment/domain"
+	"github.com/dujiao-next/internal/modules/order/contract"
 	orderdomain "github.com/dujiao-next/internal/modules/order/domain"
 	ordergormstore "github.com/dujiao-next/internal/modules/order/infrastructure/gormstore"
-
-	"github.com/dujiao-next/internal/constants"
+	pay "github.com/dujiao-next/internal/modules/payment/domain"
 	"github.com/dujiao-next/internal/shared/money"
-
 	"github.com/glebarez/sqlite"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
@@ -317,5 +317,89 @@ func TestCanCompleteParentOrderRejectInvalidChild(t *testing.T) {
 	}
 	if canCompleteParentOrder(order) {
 		t.Fatalf("expected parent order with paid child to be rejected")
+	}
+}
+
+func TestXRPayFlexCheckoutScope(t *testing.T) {
+	for _, guest := range []bool{true, false} {
+		t.Run(fmt.Sprintf("guest_%t", guest), func(t *testing.T) {
+			db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sql, err := db.DB()
+			if err != nil {
+				t.Fatal(err)
+			}
+			sql.SetMaxOpenConns(1)
+			t.Cleanup(func() { sql.Close() })
+			if err = db.AutoMigrate(&orderdomain.Order{}, &orderdomain.OrderItem{}, &fulfillmentdomain.Fulfillment{}, &pay.XRPayCheckout{}); err != nil {
+				t.Fatal(err)
+			}
+			store := ordergormstore.New(db, "test-only-secret-for-checkout-resumption")
+			until := time.Now().Add(10 * time.Minute).Truncate(time.Second)
+			in := orderCreateParams{XRPayKey: "fixture", UserID: 7}
+			if guest {
+				in.UserID = 0
+				in.IsGuest = true
+				in.GuestEmail = "test@example.invalid"
+				in.GuestPassword = "demo-test-value"
+			}
+			attempts := 0
+			start := func(tx contract.Transaction) error {
+				s := tx.Orders()
+				prior, e := resumeXRCheckout(s, in, true)
+				if e != nil || prior != nil {
+					return e
+				}
+				row := orderdomain.Order{OrderNo: "dummy", UserID: in.UserID, GuestEmail: in.GuestEmail, GuestPassword: in.GuestPassword, Status: constants.OrderStatusPendingPayment, ExpiresAt: &until}
+				attempts++
+				if e = s.Create(&row, nil); e != nil {
+					return e
+				}
+				return s.(checkoutBindings).BindXRCheckout(in.XRPayKey, row.ID, until)
+			}
+			for range 2 {
+				if err = store.WithinTransaction(start); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if attempts != 1 {
+				t.Fatal("duplicate order or inventory hold")
+			}
+			check := func(v orderCreateParams, want bool) {
+				t.Helper()
+				got, e := resumeXRCheckout(store, v, false)
+				if e != nil || (got != nil) != want || got != nil && (got.OrderNo != "dummy" || !got.ExpiresAt.Equal(until)) {
+					t.Fatal("unexpected resume", e)
+				}
+			}
+			check(in, true)
+			other := in
+			if guest {
+				other.GuestPassword += "wrong"
+			} else {
+				other.UserID++
+			}
+			check(other, false)
+			other = in
+			other.XRPayKey = "different"
+			check(other, false)
+			update := func(field string, v any) {
+				t.Helper()
+				if e := db.Model(&orderdomain.Order{}).Where("order_no=?", "dummy").Update(field, v).Error; e != nil {
+					t.Fatal(e)
+				}
+			}
+			update("reseller_id", 8)
+			check(in, false)
+			update("reseller_id", nil)
+			check(in, true)
+			update("status", constants.OrderStatusPaid)
+			check(in, false)
+			update("status", constants.OrderStatusPendingPayment)
+			update("expires_at", time.Now().Add(-time.Second))
+			check(in, false)
+		})
 	}
 }

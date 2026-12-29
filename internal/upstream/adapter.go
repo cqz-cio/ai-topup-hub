@@ -12,6 +12,7 @@ import (
 
 	"github.com/dujiao-next/internal/constants"
 	"github.com/dujiao-next/internal/shared/jsonmap"
+	"github.com/shopspring/decimal"
 )
 
 // 上游商品状态相关哨兵错误（adapter 层归一化）
@@ -26,6 +27,7 @@ var (
 
 // PingResult 连接测试结果
 type PingResult struct {
+	CNYRate         string                 `json:"-"`
 	SiteName        string                 `json:"site_name"`
 	ProtocolVersion string                 `json:"protocol_version"`
 	UserID          uint                   `json:"user_id"`
@@ -53,6 +55,7 @@ type ProductListResult struct {
 
 // UpstreamProduct 上游商品信息
 type UpstreamProduct struct {
+	SupplierCNYRate  decimal.Decimal                   `json:"-"`
 	ID               uint                              `json:"id"`
 	SeoMeta          jsonmap.JSON                      `json:"seo_meta"`
 	Title            jsonmap.JSON                      `json:"title"`
@@ -111,11 +114,13 @@ type CreateUpstreamOrderReq struct {
 	TraceID           string       `json:"trace_id"`
 	CallbackURL       string       `json:"callback_url"`
 	MaxAmount         string       `json:"-"` // Local purchase guard; not part of the native upstream wire format.
+	MaxAmountCurrency string       `json:"-"`
 	Currency          string       `json:"-"`
 }
 
 // CreateUpstreamOrderResp 创建上游采购单响应
 type CreateUpstreamOrderResp struct {
+	CNYRate      string               `json:"-"`
 	OK           bool                 `json:"ok"`
 	OrderID      uint                 `json:"order_id,omitempty"`
 	OrderNo      string               `json:"order_no,omitempty"`
@@ -154,13 +159,14 @@ type UpstreamFulfillment struct {
 
 // UpstreamOrderDetail 上游订单详情
 type UpstreamOrderDetail struct {
-	OrderID        uint                 `json:"order_id"`
-	OrderNo        string               `json:"order_no"`
-	Status         string               `json:"status"`
-	Amount         string               `json:"amount"`
-	RefundedAmount string               `json:"refunded_amount,omitempty"`
-	Currency       string               `json:"currency"`
-	Fulfillment    *UpstreamFulfillment `json:"fulfillment,omitempty"`
+	AmountInOriginalCurrency bool                 `json:"-"` // The receipt omits its label and reports the original native charge.
+	OrderID                  uint                 `json:"order_id"`
+	OrderNo                  string               `json:"order_no"`
+	Status                   string               `json:"status"`
+	Amount                   string               `json:"amount"`
+	RefundedAmount           string               `json:"refunded_amount,omitempty"`
+	Currency                 string               `json:"currency"`
+	Fulfillment              *UpstreamFulfillment `json:"fulfillment,omitempty"`
 	// RefundRecords 上游退款记录（协议兼容字段）
 	RefundRecords []jsonmap.JSON `json:"refund_records,omitempty"`
 }

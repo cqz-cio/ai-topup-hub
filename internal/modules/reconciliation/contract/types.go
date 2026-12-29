@@ -34,7 +34,8 @@ type ProcurementOrder struct {
 
 // UpstreamOrder 是上游订单查询返回的最小快照。
 type UpstreamOrder struct {
-	Status   string
-	Amount   string
-	Currency string
+	AmountInOriginalCurrency bool
+	Status                   string
+	Amount                   string
+	Currency                 string
 }

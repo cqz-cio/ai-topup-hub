@@ -1,12 +1,14 @@
 package cardsecrethttp
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"regexp"
 	"strings"
 
 	"github.com/dujiao-next/internal/logger"
+	cardsecretapp "github.com/dujiao-next/internal/modules/cardsecret/application"
 	"github.com/dujiao-next/internal/modules/cardsecret/contract"
 	"github.com/dujiao-next/internal/platform/http/ginutil"
 	"github.com/dujiao-next/internal/platform/http/response"
@@ -64,3 +66,54 @@ func (h *AdminHandler) RevealPAIPLUSCard(c *gin.Context)       { h.manageCards(c
 func (h *AdminHandler) CheckPAIPLUSCard(c *gin.Context)        { h.manageCards(c, "check") }
 func (h *AdminHandler) RevokePAIPLUSCard(c *gin.Context)       { h.manageCards(c, "revoke") }
 func (h *AdminHandler) ManualPAIPLUSCardStatus(c *gin.Context) { h.manageCards(c, "manual-status") }
+
+func (h *AdminHandler) mappedStock(c *gin.Context, commit bool) {
+	ginutil.PrivateNoStore(c)
+	actor, ok := ginutil.GetAdminID(c)
+	if !ok {
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 8192)
+	var input cardsecretapp.MappedStockRequest
+	svc, ok := h.service.(interface {
+		MappedStock(context.Context, bool, cardsecretapp.MappedStockRequest, uint) (*cardsecretapp.StockPreview, error)
+	})
+	if !ok || c.ShouldBindJSON(&input) != nil {
+		response.Error(c, response.CodeBadRequest, "无法处理卡密请求。")
+		return
+	}
+	result, err := svc.MappedStock(c.Request.Context(), commit, input, actor)
+	if err != nil {
+		msg := "核验或入库未完成，请重新核验后重试。"
+		var known *contract.ManagementError
+		if errors.As(err, &known) {
+			msg = known.Message
+		}
+		response.Error(c, response.CodeBadRequest, msg)
+		return
+	}
+	response.Success(c, result)
+}
+func (h *AdminHandler) StockTargets(c *gin.Context) {
+	ginutil.PrivateNoStore(c)
+	actor, ok := ginutil.GetAdminID(c)
+	if !ok {
+		return
+	}
+	svc, ok := h.service.(interface {
+		MappedStockTargets(context.Context, uint) ([]contract.StockTarget, error)
+	})
+	if !ok {
+		response.Error(c, response.CodeInternal, "无法读取可导入的已上架商品。")
+		return
+	}
+	targets, err := svc.MappedStockTargets(c.Request.Context(), actor)
+	if err != nil {
+		response.Error(c, response.CodeInternal, "无法读取可导入的已上架商品。")
+		return
+	}
+	response.Success(c, targets)
+}
+
+func (h *AdminHandler) CheckStock(c *gin.Context)  { h.mappedStock(c, false) }
+func (h *AdminHandler) ImportStock(c *gin.Context) { h.mappedStock(c, true) }

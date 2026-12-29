@@ -289,13 +289,13 @@ func (s *saleLogStub) HasSuccessfulDelivery(event, biz string, id uint, channel,
 func TestSaleNotificationCombinesBalanceAndRetriesOnlyFailedRecipient(t *testing.T) {
 	setting := settingsmessaging.NotificationCenterDefaultSetting()
 	setting.Channels.Email = settingsmessaging.NotificationChannelSetting{Enabled: true, Recipients: []string{"owner@example.com", "backup@example.com"}}
-	setting.Templates.OrderPaidSuccess.ZHCN.Body = "订单 {{order_no}}，实收 {{amount}} CNY"
+	setting.Templates.OrderPaidSuccess.ZHCN.Body = "订单 {{order_no}}，实收 {{amount}} {{currency}}"
 	email := &saleEmailStub{calls: map[string]int{}, fail: "backup@example.com"}
 	logs := &saleLogStub{}
 	s := NewService(notificationSettingsStub{notification: setting}, email, nil, nil, NewLogService(logs), nil, nil)
-	reader := &saleSummaryStub{err: contract.ErrProcurementPending, summary: "采购 33.00 CNY；剩余余额 67.00 CNY"}
+	reader := &saleSummaryStub{err: contract.ErrProcurementPending, summary: "采购 15.92 USD；剩余余额 67.00 USD"}
 	s.SetSaleSummaryReader(reader)
-	payload := queue.NotificationDispatchPayload{EventType: constants.NotificationEventOrderPaidSuccess, BizType: constants.NotificationBizTypeOrder, BizID: 7, Data: map[string]interface{}{"order_no": "SALE-7", "amount": "50.00"}}
+	payload := queue.NotificationDispatchPayload{EventType: constants.NotificationEventOrderPaidSuccess, BizType: constants.NotificationBizTypeOrder, BizID: 7, Data: map[string]interface{}{"order_no": "SALE-7", "amount": "125.00", "currency": "CNY"}}
 	if err := s.Dispatch(context.Background(), payload); !errors.Is(err, contract.ErrProcurementPending) {
 		t.Fatal(err)
 	}
@@ -306,11 +306,11 @@ func TestSaleNotificationCombinesBalanceAndRetriesOnlyFailedRecipient(t *testing
 	if err := s.Dispatch(context.Background(), payload); err == nil {
 		t.Fatal("SMTP failure must remain retryable")
 	}
-	if !strings.Contains(email.bodies[0], "SALE-7") || !strings.Contains(email.bodies[0], "67.00 CNY") {
+	if !strings.Contains(email.bodies[0], "SALE-7") || !strings.Contains(email.bodies[0], "125.00 CNY") || !strings.Contains(email.bodies[0], "15.92 USD") || !strings.Contains(email.bodies[0], "67.00 USD") {
 		t.Fatal(email.bodies)
 	}
 	email.fail = ""
-	reader.summary = "采购 33.00 CNY；剩余余额 60.00 CNY"
+	reader.summary = "采购 15.92 USD；剩余余额 60.00 USD"
 	if err := s.Dispatch(context.Background(), payload); err != nil {
 		t.Fatal(err)
 	}

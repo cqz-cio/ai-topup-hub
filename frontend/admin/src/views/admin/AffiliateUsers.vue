@@ -63,7 +63,9 @@ const conversionRateText = (stats: Record<string, unknown> | undefined) => {
   return `${value.toFixed(2)}%`
 }
 
+let listSequence = 0
 const fetchRows = async (page = 1, options: ListFetchOptions = {}) => {
+  const request = ++listSequence
   if (!options.preserveRows) loading.value = true
   try {
     const response = await adminAPI.getAffiliateUsers({
@@ -73,6 +75,7 @@ const fetchRows = async (page = 1, options: ListFetchOptions = {}) => {
       code: filters.code || undefined,
       status: normalizeFilterValue(filters.status) || undefined,
     })
+    if (request !== listSequence) return false
     rows.value = (response.data.data as any[]) || []
     const currentIDs = new Set(
       rows.value
@@ -81,13 +84,16 @@ const fetchRows = async (page = 1, options: ListFetchOptions = {}) => {
     )
     selectedIds.value = selectedIds.value.filter((id) => currentIDs.has(id))
     pagination.value = response.data.pagination || pagination.value
+    return true
   } catch {
+    if (request !== listSequence) return false
     if (!options.preserveRows) {
       rows.value = []
       selectedIds.value = []
     }
+    return false
   } finally {
-    if (!options.preserveRows) loading.value = false
+    if (request === listSequence) loading.value = false
   }
 }
 

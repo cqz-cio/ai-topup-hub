@@ -46,7 +46,7 @@ func (s *Service) List(filter procurementcontract.ListFilter) ([]procurementdoma
 }
 
 // StatsByStatus 按状态聚合采购单数量（基于全量数据）
-func (s *Service) StatsByStatus(filter procurementcontract.ListFilter) (map[string]int64, error) {
+func (s *Service) StatsByStatus(filter procurementcontract.ListFilter) (procurementcontract.StatusStats, error) {
 	return s.procRepo.StatsByStatus(filter)
 }
 
@@ -120,6 +120,7 @@ func applyProcurementLocalRefundedAmountFallback(localOrder *procurementdomain.L
 func shouldSyncUpstreamRefundStatus(localStatus string) bool {
 	switch strings.ToLower(strings.TrimSpace(localStatus)) {
 	case constants.ProcurementStatusFulfilled,
+		constants.ProcurementStatusManualDelivered,
 		constants.ProcurementStatusCompleted,
 		constants.ProcurementStatusPartiallyRefunded,
 		constants.ProcurementStatusRefunded:

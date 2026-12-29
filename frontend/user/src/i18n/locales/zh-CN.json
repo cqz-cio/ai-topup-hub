@@ -1,4 +1,26 @@
 {
+  "timedOffer": {
+    "left": "距结束",
+    "day": "天",
+    "save": "省",
+    "public": "促销价",
+    "member": "会员促销价",
+    "personal": "专属促销价",
+    "unavailable": "价格待核实",
+    "changed": "商品价格已变化，请重新确认后再下单。"
+  },
+  "walletConfirmation": {
+    "title": "确认余额付款",
+    "description": "订单 {order} 将使用余额 {amount} {currency}。",
+    "start": "开始验证",
+    "email": "输入发送到绑定邮箱的六位验证码。",
+    "totp": "输入身份验证器当前的六位动态码。",
+    "code": "验证码",
+    "pay": "确认付款",
+    "cancel": "取消",
+    "cancelled": "已取消余额付款",
+    "logoutAll": "退出所有设备"
+  },
   "deliveryAccess": {
     "protected": "交付内容已保护",
     "description": "卡密和使用说明仅在验证订单权限后显示，请妥善保管。",
@@ -118,6 +140,7 @@
     "productCount": "共 {count} 款商品",
     "searchResults": "搜索结果",
     "heroEyebrow": "智享日常，从这里开始",
+    "resellerHero": {"heroTitle": "ChatGPT、Grok、Gemini 等 AI 订阅与充值，", "heroAccent": "轻松选购", "heroDescription": "选择适合你的服务与规格，在线完成付款。到账确认后，在本站查看并领取账号或卡密。"},
     "heroTitle": "ChatGPT、Grok、Gemini 等 AI 订阅与充值，",
     "heroAccent": "轻松选购",
     "heroDescription": "选择适合你的服务与规格，在线完成付款。到账确认后，在本站查看并领取账号或卡密。",
@@ -1355,6 +1378,10 @@
     "memberPurchase": "登录会员购买",
     "guestEmailPlaceholder": "邮箱（用于查询订单）",
     "guestPasswordPlaceholder": "订单密码",
+    "guestContactHint": {
+      "email": "请填写能联系上您的邮箱",
+      "password": "以及方便查找订单的密码。"
+    },
     "guestInstructions": {
       "title": "填写说明：",
       "email": "邮箱：请填写一个可接收邮件的邮箱，您在付款后我们可通过该邮箱向您发送商品信息并可通过该邮箱联系您",
@@ -1395,7 +1422,9 @@
     "submitting": "提交中...",
     "errors": {
       "emptyCart": "购物车为空",
-      "missingGuest": "请输入邮箱与订单密码",
+      "missingGuest": "请填写下单邮箱，并设置至少 6 位的订单查询密码。",
+      "guestEmailRequired": "请填写下单邮箱。",
+      "guestPasswordRequired": "请设置至少 6 位的订单查询密码。",
       "guestPasswordTooShort": "订单密码至少 6 位",
       "loginOrGuest": "请先登录或使用游客购买",
       "submitFailed": "提交失败，请稍后重试",

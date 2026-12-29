@@ -174,7 +174,7 @@ func (r *Store) ListAvailableByProduct(productID, skuID uint, limit int) ([]card
 	if productID == 0 || limit <= 0 {
 		return nil, nil
 	}
-	query := r.db.Where("product_id = ? AND status = ? AND deleted_at IS NULL", productID, cardsecretdomain.StatusAvailable)
+	query := r.db.Where("product_id = ? AND status = ? AND mapped_card_id IS NULL AND deleted_at IS NULL", productID, cardsecretdomain.StatusAvailable)
 	if skuID > 0 {
 		query = query.Where("sku_id = ?", skuID)
 	}
@@ -191,7 +191,7 @@ func (r *Store) ListAvailableByProductForUpdate(productID, skuID uint, limit int
 		return nil, nil
 	}
 	query := r.db.Clauses(clause.Locking{Strength: "UPDATE"}).
-		Where("product_id = ? AND status = ? AND deleted_at IS NULL", productID, cardsecretdomain.StatusAvailable)
+		Where("product_id = ? AND status = ? AND mapped_card_id IS NULL AND deleted_at IS NULL", productID, cardsecretdomain.StatusAvailable)
 	if skuID > 0 {
 		query = query.Where("sku_id = ?", skuID)
 	}
@@ -208,7 +208,7 @@ func (r *Store) ListAvailableByProductBatchForUpdate(productID, skuID, batchID u
 		return nil, nil
 	}
 	query := r.db.Clauses(clause.Locking{Strength: "UPDATE"}).
-		Where("product_id = ? AND status = ? AND deleted_at IS NULL", productID, cardsecretdomain.StatusAvailable)
+		Where("product_id = ? AND status = ? AND mapped_card_id IS NULL AND deleted_at IS NULL", productID, cardsecretdomain.StatusAvailable)
 	if skuID > 0 {
 		query = query.Where("sku_id = ?", skuID)
 	}
@@ -248,7 +248,7 @@ func (r *Store) BatchUpdateStatus(ids []uint, status string, updatedAt time.Time
 		updatedAt = time.Now()
 	}
 	result := r.db.Model(&cardsecretdomain.Secret{}).
-		Where("id IN ? AND deleted_at IS NULL", ids).
+		Where("id IN ? AND mapped_card_id IS NULL AND deleted_at IS NULL", ids).
 		Updates(map[string]interface{}{
 			"status":     status,
 			"updated_at": updatedAt,
@@ -263,7 +263,7 @@ func (r *Store) BatchDeleteByIDs(ids []uint) (int64, error) {
 	}
 	now := time.Now()
 	result := r.db.Model(&cardsecretdomain.Secret{}).
-		Where("id IN ? AND deleted_at IS NULL", ids).
+		Where("id IN ? AND mapped_card_id IS NULL AND deleted_at IS NULL", ids).
 		Updates(map[string]interface{}{"deleted_at": now, "updated_at": now})
 	return result.RowsAffected, result.Error
 }
@@ -366,9 +366,9 @@ func (r *Store) CountStockByProductIDs(productIDs []uint) ([]cardsecretcontract.
 
 	var rows []cardsecretcontract.SKUStockCount
 	if err := r.db.Model(&cardsecretdomain.Secret{}).
-		Select("product_id, sku_id, status, COUNT(*) as total").
+		Select("product_id, sku_id, status, (mapped_card_id IS NOT NULL) AS mapped, COUNT(*) as total").
 		Where("product_id IN ? AND deleted_at IS NULL", productIDs).
-		Group("product_id, sku_id, status").
+		Group("product_id, sku_id, status, (mapped_card_id IS NOT NULL)").
 		Scan(&rows).Error; err != nil {
 		return nil, err
 	}
@@ -382,7 +382,7 @@ func (r *Store) CountReserved(productID, skuID uint) (int64, error) {
 		return 0, errors.New("invalid product id")
 	}
 	query := r.db.Model(&cardsecretdomain.Secret{}).
-		Where("product_id = ? AND status = ? AND deleted_at IS NULL", productID, cardsecretdomain.StatusReserved)
+		Where("product_id = ? AND status IN ? AND deleted_at IS NULL", productID, []string{cardsecretdomain.StatusReserved, cardsecretdomain.StatusIssuing})
 	if skuID > 0 {
 		query = query.Where("sku_id = ?", skuID)
 	}
@@ -433,7 +433,7 @@ func (r *Store) MarkUsed(ids []uint, orderID uint, usedAt time.Time) (int64, err
 		return 0, nil
 	}
 	result := r.db.Model(&cardsecretdomain.Secret{}).
-		Where("id IN ? AND status IN ? AND (order_id IS NULL OR order_id = ?) AND deleted_at IS NULL", ids, []string{cardsecretdomain.StatusAvailable, cardsecretdomain.StatusReserved}, orderID).
+		Where("id IN ? AND status IN ? AND (order_id IS NULL OR order_id = ?) AND deleted_at IS NULL", ids, []string{cardsecretdomain.StatusAvailable, cardsecretdomain.StatusReserved, cardsecretdomain.StatusIssuing}, orderID).
 		Updates(map[string]interface{}{
 			"status":      cardsecretdomain.StatusUsed,
 			"order_id":    orderID,

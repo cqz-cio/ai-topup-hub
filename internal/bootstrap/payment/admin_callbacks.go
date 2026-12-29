@@ -39,6 +39,7 @@ func (a adminQueryAdapter) ListPayments(filter paymenttransport.AdminPaymentList
 		CreatedTo:    filter.CreatedTo,
 		SkipCount:    filter.SkipCount,
 		Lightweight:  filter.Lightweight,
+		XRPayReview:  filter.XRPayReview,
 	})
 }
 

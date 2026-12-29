@@ -1,6 +1,7 @@
 package upstreamwiring
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -103,6 +104,7 @@ type paymentServiceAdapter struct {
 func (a paymentServiceAdapter) CreatePayment(input upstreamtransport.CreatePaymentInput) (*upstreamtransport.CreatePaymentResult, error) {
 	result, err := a.payments.CreatePayment(paymentapp.CreatePaymentInput{
 		OrderID: input.OrderID, UseBalance: input.UseBalance, ClientIP: input.ClientIP,
+		Context: walletcontract.WithSpendActor(context.Background(), walletcontract.SpendActor{UserID: input.UserID, MerchantCredential: input.CredentialID}),
 	})
 	if err != nil || result == nil {
 		return nil, err

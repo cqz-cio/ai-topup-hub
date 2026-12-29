@@ -20,6 +20,8 @@ import { useUserProfileStore } from '../stores/userProfile'
 import { debounceAsync } from '../utils/debounce'
 import { buildSkuDisplayText, normalizeSkuId } from '../utils/sku'
 import { resolveSkuAvailableStock, resolveSkuStockDisplay, type PublicStockDisplay } from '../utils/publicStock'
+import { offerDeadline, saleMoney } from '../utils/timedOffer'
+import { useOfferExpiry } from './useOfferExpiry'
 import { resolveCartPricingSnapshot } from '../utils/cartPricingSnapshot'
 import { useLocalized, useProductLabels } from './useProduct'
 import { toast } from './useToast'
@@ -327,7 +329,7 @@ export function useProductDetail(options: { onLoaded?: () => void } = {}) {
     return limit < quantityEffectiveMin.value
   })
   const canPurchase = computed(() => {
-    if (refreshFailed.value) return false
+    if (selectedSku.value?.price_unavailable || refreshFailed.value) return false
     if (contactFirst.value) return false
     if (!product.value) return false
     if (activeSkus.value.length === 0) return false
@@ -340,6 +342,7 @@ export function useProductDetail(options: { onLoaded?: () => void } = {}) {
   })
   const cannotPurchaseReason = computed(() => {
     if (!product.value) return ''
+    if (selectedSku.value?.price_unavailable) return t('timedOffer.unavailable')
     if (refreshFailed.value) return t('common.api.requestFailed')
     if (requiresLogin.value) return ''
     if (requiresSKUSelection.value) return t('productDetail.skuRequired')
@@ -522,6 +525,7 @@ export function useProductDetail(options: { onLoaded?: () => void } = {}) {
     return !!selectedSku.value && hasSkuPromotionPrice(selectedSku.value)
   })
   const mobileBarSkuPromotionPriceDisplay = computed(() => {
+    if (selectedSku.value?.timed_offer) return saleMoney(selectedSku.value.effective_price_amount, siteCurrency.value, true)
     if (!selectedSku.value) return ''
     return formatPrice(getSkuPromotionPriceAmount(selectedSku.value), siteCurrency.value)
   })
@@ -530,6 +534,7 @@ export function useProductDetail(options: { onLoaded?: () => void } = {}) {
     return !!selectedSku.value
   })
   const mobileBarSkuPriceDisplay = computed(() => {
+    if (selectedSku.value?.price_unavailable) return '—'
     if (!selectedSku.value) return ''
     return formatPrice(selectedSku.value.price_amount, siteCurrency.value)
   })
@@ -683,6 +688,19 @@ export function useProductDetail(options: { onLoaded?: () => void } = {}) {
     },
   })
 
+  useOfferExpiry(
+    () => activeSkus.value.map((sku: any) => sku.timed_offer && offerDeadline(sku.timed_offer)),
+    () => {
+      refreshFailed.value = true
+      for (const row of [product.value, ...activeSkus.value]) {
+        if (!row?.timed_offer || offerDeadline(row.timed_offer) > Date.now()) continue
+        row.effective_price_amount = row.timed_offer.regular
+        row.promotion_price_amount = undefined
+        row.timed_offer = undefined
+      }
+      void loadProduct()
+    },
+  )
   const refreshPriceOnFocus = () => {
     if (document.visibilityState === 'visible' && !productRequestPending) void loadProduct()
   }

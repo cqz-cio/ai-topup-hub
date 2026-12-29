@@ -1,6 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildUserPricePayload } from '../src/utils/userPricing.ts'
+import { buildUserPricePayload, defaultAlipayRate, normalizeAlipayRate } from '../src/utils/userPricing.ts'
+
+test('Alipay percentages keep zero distinct from blank and normalize without rounding', () => {
+  assert.equal(normalizeAlipayRate('0.6'), defaultAlipayRate)
+  assert.equal(normalizeAlipayRate('0'), '0.00')
+  assert.equal(normalizeAlipayRate(' .35 '), '0.35')
+  assert.equal(normalizeAlipayRate('100'), '100.00')
+  for (const rate of [null, undefined, '', ' ', '-1', '1.001', '100.01', '1e1', '0.6%', 'NaN']) {
+    assert.equal(normalizeAlipayRate(rate), null)
+  }
+})
 
 test('visible edits keep prices outside the current product list and clear only empty fields', () => {
   const saved = [{ product_id: 1, sku_id: 0, price_amount: '35.00' }, { product_id: 2, sku_id: 3, price_amount: '40.00' }]

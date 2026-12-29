@@ -16,10 +16,11 @@ import (
 )
 
 var (
-	ErrFulfillmentExists  = errors.New("fulfillment exists")
-	ErrFulfillmentInvalid = errors.New("fulfillment invalid")
-	ErrOrderStatusInvalid = errors.New("order status invalid")
-	ErrOrderNotFound      = errors.New("order not found")
+	ErrFulfillmentExists     = errors.New("fulfillment exists")
+	ErrManualDeliveryBlocked = errors.New("manual delivery blocked")
+	ErrFulfillmentInvalid    = errors.New("fulfillment invalid")
+	ErrOrderStatusInvalid    = errors.New("order status invalid")
+	ErrOrderNotFound         = errors.New("order not found")
 )
 
 // CreateManualInput 创建人工交付输入。
@@ -33,6 +34,7 @@ type CreateManualInput struct {
 // ManualCreator 管理端录入交付端口。
 type ManualCreator interface {
 	CreateManual(input CreateManualInput) (*fulfillmentdomain.Fulfillment, error)
+	MarkDelivered(orderID, adminID uint, req MarkDeliveredRequest) error
 }
 
 // AdminOrderReader 管理端订单读取端口（下载交付用）。
@@ -84,22 +86,57 @@ func (h *AdminHandler) AdminCreateFulfillment(c *gin.Context) {
 		DeliveryData: req.DeliveryData,
 	})
 	if err != nil {
-		switch {
-		case errors.Is(err, ErrFulfillmentExists):
-			ginutil.RespondError(c, response.CodeBadRequest, "error.fulfillment_exists", nil)
-		case errors.Is(err, ErrFulfillmentInvalid):
-			ginutil.RespondError(c, response.CodeBadRequest, "error.fulfillment_invalid", nil)
-		case errors.Is(err, ErrOrderStatusInvalid):
-			ginutil.RespondError(c, response.CodeBadRequest, "error.order_status_invalid", nil)
-		case errors.Is(err, ErrOrderNotFound):
-			ginutil.RespondError(c, response.CodeNotFound, "error.order_not_found", nil)
-		default:
-			ginutil.RespondError(c, response.CodeInternal, "error.fulfillment_create_failed", err)
-		}
+		respondDeliveryError(c, err)
 		return
 	}
 
 	response.Success(c, fulfillment)
+}
+
+type MarkDeliveredRequest struct {
+	OrderNo        string `json:"order_no" binding:"required,max=100"`
+	ParentID       uint   `json:"parent_id"`
+	ExpectedStatus string `json:"expected_status" binding:"required,oneof=paid fulfilling"`
+	Payload        string `json:"payload" binding:"max=10000"`
+	Remark         string `json:"remark" binding:"required,max=500"`
+	Confirmed      bool   `json:"confirmed" binding:"required"`
+	StockUnused    bool   `json:"stock_unused"`
+}
+
+func (h *AdminHandler) AdminMarkDelivered(c *gin.Context) {
+	ginutil.PrivateNoStore(c)
+	adminID, ok := ginutil.GetAdminID(c)
+	if !ok {
+		return
+	}
+	id, err := ginutil.ParseParamUint(c, "id")
+	var req MarkDeliveredRequest
+	if err != nil || id == 0 || c.ShouldBindJSON(&req) != nil {
+		respondDeliveryError(c, ErrFulfillmentInvalid)
+		return
+	}
+	if err := h.creator.MarkDelivered(id, adminID, req); err != nil {
+		respondDeliveryError(c, err)
+		return
+	}
+	response.Success(c, gin.H{"order_id": id, "status": "delivered"})
+}
+
+func respondDeliveryError(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, ErrFulfillmentExists):
+		ginutil.RespondError(c, response.CodeBadRequest, "error.fulfillment_exists", nil)
+	case errors.Is(err, ErrManualDeliveryBlocked):
+		ginutil.RespondError(c, response.CodeBadRequest, "error.manual_delivery_blocked", nil)
+	case errors.Is(err, ErrFulfillmentInvalid):
+		ginutil.RespondError(c, response.CodeBadRequest, "error.fulfillment_invalid", nil)
+	case errors.Is(err, ErrOrderStatusInvalid):
+		ginutil.RespondError(c, response.CodeBadRequest, "error.order_status_invalid", nil)
+	case errors.Is(err, ErrOrderNotFound):
+		ginutil.RespondError(c, response.CodeNotFound, "error.order_not_found", nil)
+	default:
+		ginutil.RespondError(c, response.CodeInternal, "error.fulfillment_create_failed", err)
+	}
 }
 
 // AdminDownloadFulfillment 管理端下载订单交付内容。

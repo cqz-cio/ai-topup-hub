@@ -107,7 +107,16 @@
 
                 <!-- Price -->
                 <div class="mt-auto pt-1">
-                  <template v-if="selectedSku && hasSelectedSkuWholesalePrice">
+                  <span v-if="selectedSku?.price_unavailable">{{ t('timedOffer.unavailable') }}</span>
+                  <div v-else-if="selectedSku?.timed_offer" class="flex min-w-0 flex-col gap-2">
+                    <SaleStrip v-if="liveOffer" :offer="liveOffer" detail />
+                    <span v-if="liveOffer" class="text-xs font-semibold">{{ t('timedOffer.' + liveOffer.audience) }}</span>
+                    <div class="flex flex-wrap items-baseline gap-2">
+                      <strong class="text-2xl" :class="{ 'text-red-600': liveOffer }">{{ saleMoney(liveOffer ? selectedSku.effective_price_amount : selectedSku.timed_offer.regular, siteCurrency) }}</strong>
+                      <del v-if="liveOffer" class="text-sm">{{ saleMoney(liveOffer.regular, siteCurrency) }}</del>
+                    </div>
+                  </div>
+                  <template v-else-if="selectedSku && hasSelectedSkuWholesalePrice">
                     <span
                       class="text-lg md:text-xl font-bold"
                       :class="selectedSkuWholesaleFinalIsMember ? 'text-amber-600 dark:text-amber-300' : 'text-emerald-600 dark:text-emerald-400'"
@@ -328,6 +337,9 @@
 
 
 <script setup lang="ts">
+import SaleStrip from '@/components/commerce/SaleStrip.vue'
+import { useLiveOffer } from '@/composables/useOfferExpiry'
+import { saleMoney } from '@/utils/timedOffer'
 import { ref, computed, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -663,7 +675,9 @@ const stockBelowMinPurchase = computed(() => {
   if (limit === null) return false
   return limit < effectiveMin.value
 })
+const liveOffer = useLiveOffer(() => selectedSku.value?.timed_offer)
 const canPurchase = computed(() => {
+  if (selectedSku.value?.price_unavailable) return false
   if (!props.product) return false
   if (activeSkus.value.length === 0) return false
   if (props.product.is_sold_out) return false

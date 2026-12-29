@@ -1,12 +1,14 @@
 package application
 
 import (
+	"net/mail"
 	"strings"
 
-	ordercontract "github.com/dujiao-next/internal/modules/order/contract"
-	settingsapp "github.com/dujiao-next/internal/modules/settings/application"
-
 	"github.com/dujiao-next/internal/config"
+	ordercontract "github.com/dujiao-next/internal/modules/order/contract"
+	orderdomain "github.com/dujiao-next/internal/modules/order/domain"
+	settingsapp "github.com/dujiao-next/internal/modules/settings/application"
+	"github.com/dujiao-next/internal/shared/jsonmap"
 	"github.com/dujiao-next/internal/telegramidentity"
 )
 
@@ -61,4 +63,19 @@ func EnqueueStatusEmailTaskIfEligible(
 		return false, err
 	}
 	return false, nil
+}
+
+// 仅保留下单时的收件邮箱。会员后续换绑邮箱不会改变已下订单的通知地址。
+func snapshotDeliveryNotice(item *orderdomain.OrderItem, address string) error {
+	address = strings.TrimSpace(address)
+	parsed, err := mail.ParseAddress(address)
+	if err != nil || parsed.Address != address || telegramidentity.IsPlaceholderEmail(address) {
+		return ErrInvalidEmail
+	}
+	if item.ManualFormSubmissionJSON == nil {
+		item.ManualFormSubmissionJSON = jsonmap.JSON{}
+	}
+	item.ManualFormSubmissionJSON[orderdomain.DeliveryNoticeEmail] = address
+	item.SKUSnapshotJSON[orderdomain.DeliveryNoticeFlag] = true
+	return nil
 }

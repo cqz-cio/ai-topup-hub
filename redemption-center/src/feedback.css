@@ -1,0 +1,69 @@
+.precheck-note {
+  display: grid;
+  grid-template-columns: 19px minmax(0, 1fr);
+  gap: 11px;
+  margin: 9px 0 0;
+  padding: 15px 17px;
+  border: 1px solid #d7a899;
+  border-radius: 12px;
+  background: #fff5ef;
+  color: #64382f;
+  text-align: left;
+  overflow-wrap: anywhere;
+  scroll-margin-block: 20px;
+}
+.precheck-note[hidden] { display: none; }
+.precheck-note .precheck-symbol {
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  border: 1.7px solid #993e2f;
+  border-radius: 50%;
+  color: #993e2f;
+  font: 700 13px/15px Arial, sans-serif;
+  text-align: center;
+}
+.wudi-flow .precheck-note h3 {
+  margin: 0;
+  color: #732d22;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.45;
+}
+.wudi-flow .precheck-note p {
+  margin: 4px 0 0;
+  color: #613f37;
+  font-size: 14px;
+  line-height: 1.65;
+}
+.wudi-flow .precheck-back {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  margin: 3px 0 -4px;
+  padding: 0 2px;
+  border-radius: 4px;
+  color: #713527;
+  font-size: 13px;
+  font-weight: 650;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.precheck-back:hover { color: #502317; }
+.precheck-back:focus-visible { outline: 2px solid #733728; outline-offset: 2px; }
+.wudi-flow textarea[aria-invalid="true"] { border-color: #b25b49; }
+@media (max-width: 480px) {
+  .precheck-note { gap: 9px; padding: 13px 12px; }
+  .wudi-flow .precheck-back { min-height: 36px; }
+}
+
+.wudi-flow .precheck-note[data-tone="info"] {background:#f1faf7;border-color:#adcfc2}
+.wudi-flow .precheck-note[data-tone="info"] h3,.wudi-flow .precheck-note[data-tone="info"] p,.wudi-flow .precheck-note[data-tone="info"] .precheck-symbol {color:#254f42}
+.wudi-flow .precheck-note[data-tone="info"] .precheck-symbol {border-color:#3a6556}
+.wudi-flow .precheck-note[data-tone="success"] {background:#ecf9ef;border-color:#a3c8ac}
+.wudi-flow .precheck-note[data-tone="success"] h3,.wudi-flow .precheck-note[data-tone="success"] p,.wudi-flow .precheck-note[data-tone="success"] .precheck-symbol {color:#204c3d}
+.wudi-flow .precheck-note[data-tone="success"] .precheck-symbol {border-color:#47745a}
+.wudi-flow .precheck-back {border:0;background:none}
+.wudi-flow input[aria-invalid="true"] {border-color:#b25b49}

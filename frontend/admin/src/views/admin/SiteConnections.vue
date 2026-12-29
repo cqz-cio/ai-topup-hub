@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useAdminAuthStore } from '@/stores/auth'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
@@ -15,6 +16,7 @@ import { confirmAction } from '@/utils/confirm'
 import { notifyError, notifySuccess } from '@/utils/notify'
 import { useFormValidation, rules } from '@/composables/useFormValidation'
 
+const auth = useAdminAuthStore()
 const { t } = useI18n()
 const loading = ref(true)
 const connections = ref<AdminSiteConnection[]>([])
@@ -278,7 +280,7 @@ onMounted(() => {
   <div class="space-y-6">
     <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <h1 class="text-2xl font-semibold">{{ t('siteConnections.title') }}</h1>
-      <Button class="w-full sm:w-auto" @click="openCreateModal">{{ t('siteConnections.createButton') }}</Button>
+      <Button class="w-full sm:w-auto" :disabled="!auth.hasPermission('POST:/admin/site-connections')" @click="openCreateModal">{{ t('siteConnections.createButton') }}</Button>
     </div>
 
     <div class="rounded-xl border border-border bg-card overflow-x-auto">
@@ -328,11 +330,11 @@ onMounted(() => {
             <TableCell class="min-w-[80px] px-6 py-4 text-xs text-muted-foreground">{{ formatTime(conn.last_ping_at) }}</TableCell>
             <TableCell class="min-w-[160px] px-6 py-4 text-right">
               <div class="flex flex-wrap items-center justify-end gap-2">
-                <Button size="sm" variant="outline" @click="openEditModal(conn)">{{ t('admin.common.edit') }}</Button>
+                <Button size="sm" variant="outline" :disabled="!auth.hasPermission('PUT:/admin/site-connections/:id')" @click="openEditModal(conn)">{{ t('admin.common.edit') }}</Button>
                 <Button
                   size="sm"
                   variant="outline"
-                  :disabled="pingingId === conn.id"
+                  :disabled="!auth.hasPermission('POST:/admin/site-connections/:id/ping') || pingingId === conn.id"
                   @click="handlePing(conn)"
                 >
                   {{ pingingId === conn.id ? t('siteConnections.ping.loading') : 'Ping' }}
@@ -341,15 +343,15 @@ onMounted(() => {
                   v-if="(conn.price_markup_percent && Number(conn.price_markup_percent) !== 0) || (conn.exchange_rate != null && Number(conn.exchange_rate) !== 1)"
                   size="sm"
                   variant="outline"
-                  :disabled="reapplyingId === conn.id"
+                  :disabled="!auth.hasPermission('POST:/admin/site-connections/:id/reapply-markup') || reapplyingId === conn.id"
                   @click="handleReapplyMarkup(conn)"
                 >
                   {{ reapplyingId === conn.id ? '...' : t('siteConnections.actions.reapplyMarkup') }}
                 </Button>
-                <Button size="sm" variant="outline" @click="handleToggleStatus(conn)">
+                <Button size="sm" variant="outline" :disabled="!auth.hasPermission('PUT:/admin/site-connections/:id/status')" @click="handleToggleStatus(conn)">
                   {{ conn.status === 'active' ? t('siteConnections.actions.disable') : t('siteConnections.actions.enable') }}
                 </Button>
-                <Button size="sm" variant="destructive" @click="handleDelete(conn)">{{ t('admin.common.delete') }}</Button>
+                <Button size="sm" variant="destructive" :disabled="!auth.hasPermission('DELETE:/admin/site-connections/:id')" @click="handleDelete(conn)">{{ t('admin.common.delete') }}</Button>
               </div>
             </TableCell>
           </TableRow>

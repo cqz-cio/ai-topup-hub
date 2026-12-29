@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	procurementcontract "github.com/dujiao-next/internal/modules/procurement/contract"
+	walletcontract "github.com/dujiao-next/internal/modules/wallet/contract"
 	"strings"
 
 	paymentpresenter "github.com/dujiao-next/internal/modules/payment/transport/presenter"
@@ -48,6 +49,8 @@ type CreatePaymentInput struct {
 // CreatePaymentResult 创建支付结果。
 type CreatePaymentResult struct {
 	Payment          *paymentdomain.Payment
+	XRPayReview      *paymentdomain.XRPayReview
+	XRPayState       *paymentdomain.XRPayState
 	OrderPaid        bool
 	WalletPaidAmount money.Amount
 	OnlinePayAmount  money.Amount
@@ -176,6 +179,8 @@ func (h *CreateHandler) CreateOrderAndPay(c *gin.Context) {
 	}
 
 	order, err := h.orders.CreateOrder(CreateOrderInput{
+		ChannelID:           req.ChannelID,
+		UseBalance:          req.UseBalance,
 		UserID:              uid,
 		Tenant:              tenantFromRequest(c),
 		Items:               mapOrderItems(req.Items),
@@ -216,6 +221,7 @@ func (h *CreateHandler) CreateGuestOrderAndPay(c *gin.Context) {
 	}
 
 	order, err := h.orders.CreateGuestOrder(CreateGuestOrderInput{
+		ChannelID:           req.ChannelID,
 		Email:               req.Email,
 		OrderPassword:       req.OrderPassword,
 		Locale:              i18n.ResolveLocale(c),
@@ -284,6 +290,14 @@ func (h *CreateHandler) respondCreateAndPay(c *gin.Context, order *orderdomain.O
 	})
 	if err != nil {
 		data := gin.H{"order": orderResp, "order_no": order.OrderNo, "payment_error": err.Error()}
+		if errors.Is(err, paymentdomain.ErrXRPayAmountBusy) {
+			data["payment_busy"] = true
+			data["payment_error"] = i18n.T(i18n.ResolveLocale(c), "error.payment_channel_busy")
+		}
+		var confirmation *walletcontract.SpendConfirmationRequired
+		if errors.As(err, &confirmation) {
+			data["wallet_confirmation"] = confirmation
+		}
 		var block *procurementcontract.PaymentBlock
 		if errors.As(err, &block) {
 			data["payment_block"] = block
@@ -299,11 +313,20 @@ func (h *CreateHandler) respondCreateAndPay(c *gin.Context, order *orderdomain.O
 		"wallet_paid_amount": result.WalletPaidAmount,
 		"online_pay_amount":  result.OnlinePayAmount,
 	}
+	if result.XRPayState != nil {
+		resp["xrpay_state"] = result.XRPayState
+	}
+	if result.XRPayReview != nil {
+		resp["xrpay_review"] = result.XRPayReview
+	}
 	if result.Payment != nil {
 		resp["payment_id"] = result.Payment.ID
 		resp["provider_type"] = result.Payment.ProviderType
 		resp["channel_type"] = result.Payment.ChannelType
 		resp["interaction_mode"] = result.Payment.InteractionMode
+		if result.Payment.ProviderPayload["xrpay_alipay"] == true {
+			resp["verify_on_refresh"] = true
+		}
 		resp["pay_url"] = result.Payment.PayURL
 		resp["qr_code"] = result.Payment.QRCode
 		if info := paymentpresenter.ExtractCryptoWalletInfo(result.Payment.ProviderType, result.Payment.InteractionMode, result.Payment.ProviderPayload); info.HasAny() {

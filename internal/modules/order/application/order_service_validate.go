@@ -16,6 +16,7 @@ import (
 	couponcontract "github.com/dujiao-next/internal/modules/coupon/contract"
 	coupondomain "github.com/dujiao-next/internal/modules/coupon/domain"
 	promotionapp "github.com/dujiao-next/internal/modules/promotion/application"
+	promotioncontract "github.com/dujiao-next/internal/modules/promotion/contract"
 	promotiondomain "github.com/dujiao-next/internal/modules/promotion/domain"
 	"github.com/dujiao-next/internal/shared/jsonmap"
 	"github.com/dujiao-next/internal/shared/jsonslice"
@@ -50,6 +51,7 @@ func (s *OrderService) buildOrderResult(input orderCreateParams) (*orderBuildRes
 	}
 
 	var plans []childOrderPlan
+	remainingMapped := make(map[uint]int)
 	var orderItems []orderdomain.OrderItem
 	originalAmount := decimal.Zero
 	memberDiscountAmount := decimal.Zero
@@ -57,6 +59,7 @@ func (s *OrderService) buildOrderResult(input orderCreateParams) (*orderBuildRes
 	wholesaleDiscountAmount := decimal.Zero
 	currency := resolveSiteCurrency(s.settingService)
 	now := time.Now()
+	var hasMarginSale bool
 	var promotionIDValue uint
 	var promotionSeen bool
 	promotionSame := true
@@ -70,10 +73,17 @@ func (s *OrderService) buildOrderResult(input orderCreateParams) (*orderBuildRes
 	}
 
 	// 解析用户会员等级
+	receiptEmail := input.GuestEmail
 	var userMemberLevelID uint
 	var memberLevelIDSnapshot *uint
 	if !resellerOrder && input.UserID > 0 && s.userRepo != nil {
-		user, _ := s.userRepo.GetByID(input.UserID)
+		user, readErr := s.userRepo.GetByID(input.UserID)
+		if readErr != nil {
+			return nil, readErr
+		}
+		if user != nil {
+			receiptEmail = user.Email
+		}
 		if user != nil && user.MemberLevelID > 0 {
 			userMemberLevelID = user.MemberLevelID
 			lid := user.MemberLevelID
@@ -133,13 +143,40 @@ func (s *OrderService) buildOrderResult(input orderCreateParams) (*orderBuildRes
 		priceCarrier.PriceAmount = sku.PriceAmount
 		var promotion *promotiondomain.Promotion
 		promoUnitPriceAmount := basePrice
-		if promotionService != nil && userPrice == nil {
-			var promoUnitPrice money.Amount
-			promotion, promoUnitPrice, err = promotionService.ApplyPromotion(&priceCarrier, item.Quantity)
-			if err != nil {
-				return nil, err
+		var marginSale bool
+		itemMemberDiscount := decimal.Zero
+		if promotionService != nil {
+			rules, e := promotionService.GetProductPromotions(product.ID)
+			if e != nil {
+				return nil, e
 			}
-			promoUnitPriceAmount = promoUnitPrice.Decimal.Round(2)
+			if sale := promotionapp.SelectMargin(rules, now); sale != nil {
+				marginSale = true
+				hasMarginSale = true
+				regular := basePrice
+				if userPrice == nil && userMemberLevelID > 0 && s.memberLevelService != nil {
+					regular, err = s.memberLevelService.ResolveMemberPriceChecked(userMemberLevelID, product.ID, sku.ID, basePrice)
+					if err != nil {
+						return nil, err
+					}
+					itemMemberDiscount = basePrice.Sub(regular).Mul(decimal.NewFromInt(int64(item.Quantity))).Round(2)
+					memberDiscountAmount = memberDiscountAmount.Add(itemMemberDiscount)
+				}
+				promoUnitPriceAmount, err = promotionapp.QuoteMargin(sale, product, sku, regular)
+				if err != nil {
+					return nil, err
+				}
+				if regular.GreaterThan(promoUnitPriceAmount) {
+					promotion = sale
+				}
+			} else if userPrice == nil {
+				var promoUnitPrice money.Amount
+				promotion, promoUnitPrice, err = promotionService.Match(&priceCarrier, item.Quantity, rules)
+				if err != nil {
+					return nil, err
+				}
+				promoUnitPriceAmount = promoUnitPrice.Decimal.Round(2)
+			}
 		}
 
 		// 2. 活动价与批发价取更优单价，避免两个商品级阶梯价叠加造成不可预期折扣。
@@ -147,7 +184,7 @@ func (s *OrderService) buildOrderResult(input orderCreateParams) (*orderBuildRes
 		promotionDiscount := decimal.Zero
 		if promotion != nil && basePrice.GreaterThan(promoUnitPriceAmount) {
 			promotionDiscount = basePrice.Sub(promoUnitPriceAmount).
-				Mul(decimal.NewFromInt(int64(item.Quantity))).
+				Mul(decimal.NewFromInt(int64(item.Quantity))).Sub(itemMemberDiscount).
 				Round(2)
 		}
 
@@ -158,7 +195,7 @@ func (s *OrderService) buildOrderResult(input orderCreateParams) (*orderBuildRes
 		var wholesaleUnitPrice decimal.Decimal
 		wholesaleDiscount := decimal.Zero
 		wholesaleMatched := false
-		if !resellerOrder && userPrice == nil {
+		if !resellerOrder && userPrice == nil && !marginSale {
 			wholesaleUnitPrice, wholesaleDiscount, wholesaleMatched = productdomain.ResolveWholesaleUnitPriceForSKU(product, basePrice, sku.ID, sku.SKUCode, wholesaleMatchQuantity, item.Quantity)
 		}
 		if wholesaleMatched && wholesaleUnitPrice.LessThan(unitPriceAmount) {
@@ -174,9 +211,11 @@ func (s *OrderService) buildOrderResult(input orderCreateParams) (*orderBuildRes
 		}
 
 		// 3. 在已命中的商品级优惠单价基础上应用会员价。
-		itemMemberDiscount := decimal.Zero
-		if !resellerOrder && userPrice == nil && userMemberLevelID > 0 && s.memberLevelService != nil {
-			memberUnitPrice, _ := s.memberLevelService.ResolveMemberPrice(userMemberLevelID, product.ID, sku.ID, unitPriceAmount)
+		if !resellerOrder && !marginSale && userPrice == nil && userMemberLevelID > 0 && s.memberLevelService != nil {
+			memberUnitPrice, err := s.memberLevelService.ResolveMemberPriceChecked(userMemberLevelID, product.ID, sku.ID, unitPriceAmount)
+			if err != nil {
+				return nil, err
+			}
 			if memberUnitPrice.LessThan(unitPriceAmount) {
 				itemMemberDiscount = unitPriceAmount.Sub(memberUnitPrice).
 					Mul(decimal.NewFromInt(int64(item.Quantity))).
@@ -195,6 +234,12 @@ func (s *OrderService) buildOrderResult(input orderCreateParams) (*orderBuildRes
 			return nil, ErrProductPriceInvalid
 		}
 
+		if item.ExpectedUnitPrice != "" {
+			expected, parseErr := decimal.NewFromString(item.ExpectedUnitPrice)
+			if parseErr != nil || expected.Exponent() < -2 || expected.Exponent() > 0 || !unitPriceAmount.Equal(expected) {
+				return nil, promotioncontract.ErrPriceChanged
+			}
+		}
 		baseTotal := basePrice.Mul(decimal.NewFromInt(int64(item.Quantity))).Round(2)
 		total := unitPriceAmount.Mul(decimal.NewFromInt(int64(item.Quantity))).Round(2)
 		originalAmount = originalAmount.Add(baseTotal).Round(2)
@@ -210,8 +255,20 @@ func (s *OrderService) buildOrderResult(input orderCreateParams) (*orderBuildRes
 			productdomain.ManualSKUAvailable(sku) < item.Quantity {
 			return nil, ErrManualStockInsufficient
 		}
-		if fulfillmentType == constants.FulfillmentTypeUpstream && s.productMappingService != nil {
-			if err := s.productMappingService.EnsureUpstreamStockForOrder(sku.ID, item.Quantity); err != nil {
+		stocked := 0
+		if fulfillmentType == constants.FulfillmentTypeUpstream && s.mappedStock != nil {
+			available, known := remainingMapped[sku.ID]
+			if !known {
+				available, err = s.mappedStock.CountMappedAvailable(product.ID, sku.ID)
+				if err != nil {
+					return nil, err
+				}
+			}
+			stocked = min(item.Quantity, available)
+			remainingMapped[sku.ID] = available - stocked
+		}
+		if fulfillmentType == constants.FulfillmentTypeUpstream && s.productMappingService != nil && item.Quantity > stocked {
+			if err := s.productMappingService.EnsureUpstreamStockForOrder(sku.ID, item.Quantity-stocked); err != nil {
 				return nil, err
 			}
 		}
@@ -244,6 +301,8 @@ func (s *OrderService) buildOrderResult(input orderCreateParams) (*orderBuildRes
 		}
 
 		orderItem := orderdomain.OrderItem{
+			SupplierCost:            sku.SupplierCost,
+			CostTotal:               sku.SupplierCost.TotalCNY(item.Quantity),
 			AffiliateOriginalPrice:  !resellerOrder && userPrice == nil && unitPriceAmount.Equal(sku.PriceAmount.Decimal.Round(2)),
 			AffiliateProductEnabled: product.IsAffiliateEnabled,
 			ProductID:               product.ID,
@@ -274,8 +333,13 @@ func (s *OrderService) buildOrderResult(input orderCreateParams) (*orderBuildRes
 			CreatedAt:                    now,
 			UpdatedAt:                    now,
 		}
+		if !input.SkipManualFormCheck && !resellerOrder && product.Slug == "gemini-pro-account" && fulfillmentType == constants.FulfillmentTypeManual {
+			if err := snapshotDeliveryNotice(&orderItem, receiptEmail); err != nil {
+				return nil, err
+			}
+		}
 		orderItems = append(orderItems, orderItem)
-		plans = append(plans, childOrderPlan{
+		plan := childOrderPlan{
 			Product:           product,
 			SKU:               sku,
 			Item:              orderItem,
@@ -284,7 +348,8 @@ func (s *OrderService) buildOrderResult(input orderCreateParams) (*orderBuildRes
 			PromotionDiscount: promotionDiscount,
 			WholesaleDiscount: wholesaleDiscount,
 			Currency:          productCurrency,
-		})
+		}
+		plans = append(plans, splitStockPlan(plan, stocked)...)
 	}
 	if currency == "" {
 		return nil, ErrInvalidOrderAmount
@@ -298,6 +363,9 @@ func (s *OrderService) buildOrderResult(input orderCreateParams) (*orderBuildRes
 	discountAmount := decimal.Zero
 	var appliedCoupon *coupondomain.Coupon
 	couponCode := strings.TrimSpace(input.CouponCode)
+	if hasMarginSale && couponCode != "" {
+		return nil, promotioncontract.ErrMarginCoupon
+	}
 	if !resellerOrder && couponCode != "" {
 		couponService := couponapp.NewService(s.couponRepo, s.couponUsageRepo)
 		couponItems := make([]couponcontract.EligibilityItem, 0, len(orderItems))
@@ -334,6 +402,16 @@ func (s *OrderService) buildOrderResult(input orderCreateParams) (*orderBuildRes
 		}
 	}
 
+	if !resellerOrder && !input.IsGuest && input.UserID != 0 && !hasMarginSale && couponCode == "" && currency == "CNY" && s.rewards != nil && s.rewards.enabled() {
+		auto, err := s.chooseReward(input.UserID, plans, now)
+		if err != nil {
+			return nil, err
+		}
+		if auto != nil {
+			appliedCoupon = auto
+			discountAmount = auto.Value.Decimal
+		}
+	}
 	totalAmount := decimal.Zero
 	for i := range plans {
 		plan := &plans[i]
@@ -430,14 +508,18 @@ func mergeCreateOrderItems(items []CreateOrderItem) ([]CreateOrderItem, error) {
 		}
 		key := orderdomain.ItemKey(item.ProductID, item.SKUID)
 		if idx, ok := indexMap[key]; ok {
+			if merged[idx].ExpectedUnitPrice != item.ExpectedUnitPrice {
+				return nil, ErrInvalidOrderItem
+			}
 			merged[idx].Quantity += item.Quantity
 			continue
 		}
 		indexMap[key] = len(merged)
 		merged = append(merged, CreateOrderItem{
-			ProductID: item.ProductID,
-			SKUID:     item.SKUID,
-			Quantity:  item.Quantity,
+			ExpectedUnitPrice: item.ExpectedUnitPrice,
+			ProductID:         item.ProductID,
+			SKUID:             item.SKUID,
+			Quantity:          item.Quantity,
 		})
 	}
 	return merged, nil

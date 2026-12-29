@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"github.com/dujiao-next/internal/accountguard"
 	"strings"
 	"time"
 
@@ -32,8 +33,31 @@ func (s *Service) ResetPassword(email, code, newPassword string) error {
 		return ErrNotFound
 	}
 
-	if _, err := s.verifyCode(normalized, constants.VerifyPurposeReset, code); err != nil {
+	if user.Status == constants.UserStatusDisabled {
+		return ErrNotFound
+	}
+	g := accountguard.Current()
+	if err := g.AllowReset(user.ID, normalized, user.TOTPEnabledAt != nil); err != nil {
 		return err
+	}
+	mailCode, proof := accountguard.SplitProof(code, "")
+	if user.TOTPEnabledAt != nil && proof == "" {
+		return accountguard.ErrConfirm
+	}
+	if e := g.Reserve(context.Background(), "reset", normalized, 5, 15*time.Minute); e != nil {
+		return e
+	}
+	rec, err := s.verifyCode(normalized, constants.VerifyPurposeReset, mailCode)
+	if err != nil {
+		return err
+	}
+	if user.TokenInvalidBefore != nil && !rec.SentAt.After(*user.TokenInvalidBefore) {
+		return ErrVerifyCodeInvalid
+	}
+	if user.TOTPEnabledAt != nil {
+		if err := g.VerifyExtra(user.ID, proof); err != nil {
+			return err
+		}
 	}
 
 	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)
@@ -46,7 +70,12 @@ func (s *Service) ResetPassword(email, code, newPassword string) error {
 	user.UpdatedAt = now
 	user.TokenVersion++
 	user.TokenInvalidBefore = &now
-	if err := s.userRepo.Update(user); err != nil {
+	if guard := accountguard.Current(); guard != nil {
+		if err := guard.CommitPassword(user.ID, user.TokenVersion-1, user.Email, user.PasswordHash, now); err != nil {
+			return err
+		}
+		guard.Changed(user.Email)
+	} else if err := s.userRepo.Update(user); err != nil {
 		return err
 	}
 	_ = cache.SetUserAuthState(context.Background(), cache.BuildUserAuthState(user))
@@ -55,6 +84,9 @@ func (s *Service) ResetPassword(email, code, newPassword string) error {
 
 // ChangePassword 登录态修改密码
 func (s *Service) ChangePassword(userID uint, oldPassword, newPassword string) error {
+	return s.ChangePasswordWithFactor(userID, oldPassword, newPassword, "")
+}
+func (s *Service) ChangePasswordWithFactor(userID uint, oldPassword, newPassword, proof string) error {
 	if userID == 0 {
 		return ErrNotFound
 	}
@@ -64,6 +96,9 @@ func (s *Service) ChangePassword(userID uint, oldPassword, newPassword string) e
 		return err
 	}
 	if user == nil {
+		return ErrNotFound
+	}
+	if user.Status == constants.UserStatusDisabled {
 		return ErrNotFound
 	}
 	mode, err := s.ResolvePasswordChangeMode(user)
@@ -79,7 +114,14 @@ func (s *Service) ChangePassword(userID uint, oldPassword, newPassword string) e
 	if err := passwordpolicy.Validate(s.cfg.Security.PasswordPolicy.ValidationPolicy(), newPassword); err != nil {
 		return err
 	}
-
+	if user.TOTPEnabledAt != nil && accountguard.Current() != nil && (proof != "" || mode != PasswordChangeModeChangeWithOld) {
+		if proof == "" {
+			proof = oldPassword
+		}
+		if err := accountguard.Current().VerifyExtra(user.ID, proof); err != nil {
+			return err
+		}
+	}
 	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)
 	if err != nil {
 		return err
@@ -91,7 +133,12 @@ func (s *Service) ChangePassword(userID uint, oldPassword, newPassword string) e
 	user.UpdatedAt = now
 	user.TokenVersion++
 	user.TokenInvalidBefore = &now
-	if err := s.userRepo.Update(user); err != nil {
+	if guard := accountguard.Current(); guard != nil {
+		if err := guard.CommitPassword(user.ID, user.TokenVersion-1, user.Email, user.PasswordHash, now); err != nil {
+			return err
+		}
+		guard.Changed(user.Email)
+	} else if err := s.userRepo.Update(user); err != nil {
 		return err
 	}
 	_ = cache.SetUserAuthState(context.Background(), cache.BuildUserAuthState(user))
@@ -220,10 +267,26 @@ func (s *Service) ChangeEmail(userID uint, newEmail, oldCode, newCode string) (*
 		return nil, ErrEmailChangeExists
 	}
 
+	if user.TOTPEnabledAt != nil && accountguard.Current() != nil {
+		if _, extra := accountguard.SplitProof(newCode, ""); extra == "" {
+			return nil, accountguard.ErrConfirm
+		}
+	}
 	if mode != EmailChangeModeBindOnly {
 		if _, err := s.verifyCode(user.Email, constants.VerifyPurposeChangeEmailOld, oldCode); err != nil {
 			return nil, err
 		}
+	}
+	newCode, extra := accountguard.SplitProof(newCode, "")
+	if user.TOTPEnabledAt != nil && accountguard.Current() != nil {
+		if err := accountguard.Current().VerifyExtra(user.ID, extra); err != nil {
+			return nil, err
+		}
+		refreshed, err := s.userRepo.GetByID(user.ID)
+		if err != nil || refreshed == nil || refreshed.TokenVersion != user.TokenVersion || refreshed.Email != user.Email {
+			return nil, ErrEmailChangeInvalid
+		}
+		user = refreshed
 	}
 	if _, err := s.verifyCode(normalized, constants.VerifyPurposeChangeEmailNew, newCode); err != nil {
 		return nil, err

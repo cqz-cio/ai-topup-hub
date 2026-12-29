@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useAdminAuthStore } from '@/stores/auth'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useDebounceFn } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
@@ -23,6 +24,7 @@ import { notifyError } from '@/utils/notify'
 import { confirmAction } from '@/utils/confirm'
 import { useFormValidation, rules } from '@/composables/useFormValidation'
 
+const auth = useAdminAuthStore()
 const loading = ref(true)
 const { refreshing, refreshList } = useListRefresh()
 const coupons = ref<AdminCoupon[]>([])
@@ -336,7 +338,9 @@ const resolveProductNameByID = (rawProductID: number | string) => {
   return getLocalizedText(target?.title || {})
 }
 
+let listSequence = 0
 const fetchCoupons = async (page = 1, options: ListFetchOptions = {}) => {
+  const request = ++listSequence
   if (!options.preserveRows) loading.value = true
   try {
     const normalizedIsActive = normalizeFilterValue(filters.isActive)
@@ -350,6 +354,7 @@ const fetchCoupons = async (page = 1, options: ListFetchOptions = {}) => {
       scope_ref_id: normalizedScopeRefID || undefined,
       is_active: isActiveValue,
     })
+    if (request !== listSequence) return false
     coupons.value = response.data.data || []
     pagination.value = response.data.pagination || pagination.value
     if (autoOpenId.value) {
@@ -359,10 +364,13 @@ const fetchCoupons = async (page = 1, options: ListFetchOptions = {}) => {
       }
       autoOpenId.value = null
     }
+    return true
   } catch {
+    if (request !== listSequence) return false
     if (!options.preserveRows) coupons.value = []
+    return false
   } finally {
-    if (!options.preserveRows) loading.value = false
+    if (request === listSequence) loading.value = false
   }
 }
 
@@ -401,6 +409,7 @@ const openCreateModal = () => {
 }
 
 const openEditModal = (coupon: AdminCoupon) => {
+  if (!auth.hasPermission('PUT:/admin/coupons/:id')) return
   error.value = ''
   isEditing.value = true
   editingId.value = coupon.id
@@ -571,7 +580,7 @@ watch(
   <div class="space-y-6">
     <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <h1 class="text-2xl font-semibold">{{ t('admin.coupons.title') }}</h1>
-      <Button size="sm" class="w-full gap-2 sm:w-auto" @click="openCreateModal">
+      <Button size="sm" class="w-full gap-2 sm:w-auto" :disabled="!auth.hasPermission('POST:/admin/coupons')" @click="openCreateModal">
         <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
         </svg>
@@ -692,8 +701,8 @@ watch(
             </TableCell>
             <TableCell class="min-w-[90px] px-6 py-4 text-right">
               <div class="flex items-center justify-end gap-2">
-                <Button size="sm" variant="outline" @click="openEditModal(coupon)">{{ t('admin.coupons.actions.edit') }}</Button>
-                <Button size="sm" variant="destructive" @click="handleDelete(coupon)">{{ t('admin.coupons.actions.delete') }}</Button>
+                <Button size="sm" variant="outline" :disabled="!auth.hasPermission('PUT:/admin/coupons/:id')" @click="openEditModal(coupon)">{{ t('admin.coupons.actions.edit') }}</Button>
+                <Button size="sm" variant="destructive" :disabled="!auth.hasPermission('DELETE:/admin/coupons/:id')" @click="handleDelete(coupon)">{{ t('admin.coupons.actions.delete') }}</Button>
               </div>
             </TableCell>
           </TableRow>

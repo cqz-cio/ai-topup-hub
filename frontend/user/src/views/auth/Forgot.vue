@@ -59,6 +59,7 @@
             <TurnstileCaptcha
               v-else-if="captchaProvider === 'turnstile'"
               ref="turnstileRef"
+              action="password_recovery"
               v-model="turnstileToken"
               :site-key="turnstileSiteKey"
             />

@@ -8,19 +8,16 @@ import (
 	"strings"
 	"time"
 
-	paymentcontract "github.com/dujiao-next/internal/modules/payment/contract"
-
-	paymentdomain "github.com/dujiao-next/internal/modules/payment/domain"
-
-	orderdomain "github.com/dujiao-next/internal/modules/order/domain"
-
 	"github.com/dujiao-next/internal/constants"
+	ordercontract "github.com/dujiao-next/internal/modules/order/contract"
+	orderdomain "github.com/dujiao-next/internal/modules/order/domain"
+	paymentcontract "github.com/dujiao-next/internal/modules/payment/contract"
+	paymentdomain "github.com/dujiao-next/internal/modules/payment/domain"
 	resellercontract "github.com/dujiao-next/internal/modules/reseller/contract"
 	"github.com/dujiao-next/internal/shared/jsonmap"
 	"github.com/dujiao-next/internal/shared/money"
 	"github.com/dujiao-next/internal/shared/outboundctx"
 	"github.com/dujiao-next/internal/shared/serial"
-
 	"github.com/shopspring/decimal"
 )
 
@@ -192,6 +189,18 @@ func (s *PaymentService) applyProviderPayment(input CreatePaymentInput, order *o
 		return mapProviderErrorToService(err)
 	}
 
+	if payment.XRPayFlex {
+		// A price change requires another explicit confirmation and a fresh hold.
+		if sent := strings.TrimSpace(result.CurrencySent); sent != "" && sent != payment.Currency {
+			return ErrPaymentAmountMismatch
+		}
+		if sent := strings.TrimSpace(result.AmountSent); sent != "" {
+			v, parseErr := decimal.NewFromString(sent)
+			if parseErr != nil || !v.Equal(payment.Amount.Decimal) {
+				return ErrPaymentAmountMismatch
+			}
+		}
+	}
 	// 把 result 写回 payment 字段
 	payment.PayURL = strings.TrimSpace(result.RedirectURL)
 	payment.QRCode = strings.TrimSpace(result.QRCodeURL)
@@ -206,7 +215,10 @@ func (s *PaymentService) applyProviderPayment(input CreatePaymentInput, order *o
 	if result.Payload != nil {
 		payment.ProviderPayload = result.Payload
 	}
-	if result.ExpiresAt != nil {
+	// A gateway result must not extend a storefront XRPay payment beyond
+	// the amount reservation or the original order deadline.
+	if result.ExpiresAt != nil && (payment.OrderID == 0 || payment.ExpiredAt == nil ||
+		result.ExpiresAt.Before(*payment.ExpiredAt) || !s.usesXRPayAlipay(channel)) {
 		payment.ExpiredAt = result.ExpiresAt
 	}
 	// DisplayChannelType 是 adapter 返回的“展示用渠道类型”。
@@ -233,6 +245,9 @@ func (s *PaymentService) applyProviderPayment(input CreatePaymentInput, order *o
 	payment.Status = constants.PaymentStatusPending
 	payment.UpdatedAt = time.Now()
 
+	if payment.XRPayFlex {
+		return s.finalizeXRCreation(payment)
+	}
 	if err := s.paymentRepo.Update(payment); err != nil {
 		return ErrPaymentUpdateFailed
 	}
@@ -418,4 +433,106 @@ func resolveTokenPayOrderUserKey(order *orderdomain.Order) string {
 		return guestEmail
 	}
 	return strings.TrimSpace(order.OrderNo)
+}
+
+// This is a local limit for a new order payment, not a revocation of the
+// underlying Alipay collection code. The product order keeps its deadline.
+const xrpayOrderWindow = 5 * time.Minute
+
+func (s *PaymentService) usesXRPayAlipay(ch *paymentdomain.PaymentChannel) bool {
+	if s == nil || ch == nil || ch.ProviderType != constants.PaymentProviderEpay || ch.ChannelType != constants.PaymentChannelTypeAlipay || s.paymentProviderRegistry == nil {
+		return false
+	}
+	provider, ok := s.paymentProviderRegistry.Lookup(ch.ProviderType, ch.ChannelType)
+	if !ok {
+		return false
+	}
+	v, ok := provider.(paymentcontract.GatewayOrderVerifier)
+	return ok && v.RequiresOrderVerification(ch.ConfigJSON, ch.ChannelType)
+}
+
+// PrepareCheckoutGuard checks availability only. A storefront order never
+// acquires an amount during browsing or while waiting in the queue.
+func (s *PaymentService) PrepareCheckoutGuard(channelID uint, useBalance bool) (ordercontract.CheckoutGuard, error) {
+	if channelID == 0 || s == nil || s.channelRepo == nil {
+		return nil, nil
+	}
+	channel, err := s.channelRepo.GetByID(channelID)
+	if err != nil {
+		return nil, err
+	}
+	if !s.usesXRPayAlipay(channel) || !channel.IsActive {
+		return nil, nil
+	}
+	// Read the shared health row before the single-connection checkout
+	// transaction. A wallet-only checkout does not need the QR channel.
+	gateErr := s.xrpaySafety.allow(s.paymentRepo, time.Now())
+	if gateErr != nil && !useBalance {
+		return nil, gateErr
+	}
+	if gateErr == nil {
+		return nil, nil
+	}
+	return func(tx ordercontract.Transaction, order *orderdomain.Order) error {
+		amount := normalizeOrderAmount(order.TotalAmount.Decimal)
+		if useBalance && order.UserID != 0 && s.walletSvc != nil {
+			account, err := tx.Wallets().Wallets().GetAccountByUserIDForUpdate(order.UserID)
+			if err != nil {
+				return err
+			}
+			if account != nil && account.Balance.Decimal.IsPositive() {
+				amount = normalizeOrderAmount(amount.Sub(account.Balance.Decimal.Round(2)))
+			}
+		}
+		if !amount.IsPositive() {
+			return nil
+		}
+		return gateErr
+	}, nil
+}
+
+func xrpayAmountKey(amount decimal.Decimal) string {
+	return "CNY:" + amount.StringFixed(2)
+}
+
+// The reservation survives process restarts and is made in the same
+// transaction as the payment, before sending anything to the gateway.
+func (s *PaymentService) claimXRPayPayment(tx paymentcontract.Transaction, p *paymentdomain.Payment, prices ...*xrPrice) error {
+	now := time.Now()
+	if p.ExpiredAt == nil || !p.ExpiredAt.After(now) || !p.Amount.Decimal.IsPositive() || p.Currency != "CNY" {
+		return ErrPaymentInvalid
+	}
+	if err := s.xrpaySafety.allow(tx.Payments(), now); err != nil {
+		return err
+	}
+	// An earlier order cutoff hides the link sooner but must not recycle
+	// the amount while the provider may still be matching the old order.
+	until := p.CreatedAt.Add(xrpayOrderWindow)
+	if p.OrderID == 0 {
+		// Wallet top-ups have their own expiry and retain their prior policy.
+		until = now.Add(5 * time.Minute)
+		if p.ExpiredAt.After(until) {
+			until = *p.ExpiredAt
+		}
+		until = until.Add(2 * time.Minute)
+	}
+	h := paymentdomain.XRPayAmountHold{AmountKey: xrpayAmountKey(p.Amount.Decimal), OrderID: p.OrderID, PaymentID: p.ID, Until: until}
+	if len(prices) > 0 && prices[0] != nil {
+		x := prices[0]
+		h.Actor = x.Actor
+		h.Network = x.Network
+		h.BaseCents = x.Base
+		h.Products = x.Products
+		h.Until = until.Add(xrCooldown)
+	}
+	return tx.ClaimXRPayAmount(h, now)
+}
+
+// Flexible payments close the prior attempt transactionally. Never let a
+// delayed response or a previously reused link supersede a newer payment.
+func (s *PaymentService) supersedeAfterCreation(order uint, p *paymentdomain.Payment) (int64, error) {
+	if p.XRPayFlex {
+		return 0, nil
+	}
+	return s.paymentRepo.SupersedePendingByOrderID(order, p.ID, time.Now())
 }

@@ -43,6 +43,9 @@ interface SkuMapping {
   local_sku_id: number
   upstream_sku_id: number
   upstream_price: number
+  supplier_currency?: string
+  cny_rate?: string
+  cost_cny?: string
   upstream_stock: number
   upstream_is_active: boolean
 }
@@ -196,8 +199,10 @@ const getConnectionExchangeRate = (connectionId: number): number => {
 }
 
 // 上游价格 × 汇率 = 本地币种等价
-const toLocalCurrency = (upstreamPrice: number, connectionId: number): number => {
-  return upstreamPrice * getConnectionExchangeRate(connectionId)
+const localCost = (skuId: number, connectionId: number): number => {
+  const quote = skuMappingByLocalId.value[skuId]
+  if (quote?.cost_cny != null) return Number(quote.cost_cny)
+  return Number(quote?.upstream_price) * getConnectionExchangeRate(connectionId)
 }
 
 // --- Fetch ---
@@ -216,7 +221,9 @@ const fetchCategories = async () => {
   } catch { categories.value = [] }
 }
 
+let listSequence = 0
 const fetchMappings = async (page = 1, options: ListFetchOptions = {}) => {
+  const request = ++listSequence
   if (!options.preserveRows) loading.value = true
   expandedMappingId.value = null
   detailData.value = null
@@ -232,13 +239,17 @@ const fetchMappings = async (page = 1, options: ListFetchOptions = {}) => {
       product_status: ps || undefined,
       search: filters.search || undefined,
     })
+    if (request !== listSequence) return false
     mappings.value = (res.data.data as (AdminProductMapping & { product?: AdminProduct })[]) || []
     const p = res.data.pagination
     if (p) { pagination.page = p.page; pagination.page_size = p.page_size; pagination.total = p.total; pagination.total_page = p.total_page }
+    return true
   } catch {
+    if (request !== listSequence) return false
     if (!options.preserveRows) mappings.value = []
+    return false
   } finally {
-    if (!options.preserveRows) loading.value = false
+    if (request === listSequence) loading.value = false
   }
 }
 
@@ -861,25 +872,25 @@ onMounted(() => { fetchConnections(); fetchCategories(); fetchMappings() })
                     <td class="min-w-[120px] px-3 py-2.5 text-right font-mono text-foreground">{{ sku.price_amount }}</td>
                     <td class="min-w-[120px] px-3 py-2.5 text-right font-mono">
                       <template v-if="skuMappingByLocalId[sku.id]">
-                        <span class="text-foreground">{{ skuMappingByLocalId[sku.id]?.upstream_price }}</span>
-                        <span v-if="getConnectionExchangeRate(mapping.connection_id) !== 1" class="ml-0.5 text-[10px] text-muted-foreground">&times;{{ getConnectionExchangeRate(mapping.connection_id) }}</span>
+                        <span class="text-foreground">{{ skuMappingByLocalId[sku.id]?.upstream_price }} {{ skuMappingByLocalId[sku.id]?.supplier_currency }}</span>
+                        <span v-if="Number(skuMappingByLocalId[sku.id]?.cny_rate || getConnectionExchangeRate(mapping.connection_id)) !== 1" class="ml-0.5 text-[10px] text-muted-foreground">&times;{{ skuMappingByLocalId[sku.id]?.cny_rate || getConnectionExchangeRate(mapping.connection_id) }}</span>
                       </template>
                       <span v-else class="text-muted-foreground">-</span>
                     </td>
                     <td class="min-w-[120px] px-3 py-2.5 text-right font-mono">
                       <template v-if="skuMappingByLocalId[sku.id]">
-                        <span class="text-foreground">{{ toLocalCurrency(Number(skuMappingByLocalId[sku.id]?.upstream_price), mapping.connection_id).toFixed(2) }}</span>
+                        <span class="text-foreground">{{ localCost(sku.id, mapping.connection_id).toFixed(2) }}{{ skuMappingByLocalId[sku.id]?.cost_cny != null ? ' CNY' : '' }}</span>
                       </template>
                       <span v-else class="text-muted-foreground">-</span>
                     </td>
                     <td class="px-3 py-2.5 text-center">
                       <template v-if="skuMappingByLocalId[sku.id]">
                         <span
-                          v-if="Number(sku.price_amount) !== toLocalCurrency(Number(skuMappingByLocalId[sku.id]?.upstream_price), mapping.connection_id)"
+                          v-if="Number(sku.price_amount) !== localCost(sku.id, mapping.connection_id)"
                           class="inline-flex rounded-full px-1.5 py-0.5 text-[10px] font-medium border"
-                          :class="Number(sku.price_amount) > toLocalCurrency(Number(skuMappingByLocalId[sku.id]?.upstream_price), mapping.connection_id) ? 'text-emerald-700 bg-emerald-50 border-emerald-200' : 'text-red-700 bg-red-50 border-red-200'"
+                          :class="Number(sku.price_amount) > localCost(sku.id, mapping.connection_id) ? 'text-emerald-700 bg-emerald-50 border-emerald-200' : 'text-red-700 bg-red-50 border-red-200'"
                         >
-                          {{ Number(sku.price_amount) > toLocalCurrency(Number(skuMappingByLocalId[sku.id]?.upstream_price), mapping.connection_id) ? '+' : '' }}{{ (Number(sku.price_amount) - toLocalCurrency(Number(skuMappingByLocalId[sku.id]?.upstream_price), mapping.connection_id)).toFixed(2) }}
+                          {{ Number(sku.price_amount) > localCost(sku.id, mapping.connection_id) ? '+' : '' }}{{ (Number(sku.price_amount) - localCost(sku.id, mapping.connection_id)).toFixed(2) }}
                         </span>
                         <span v-else class="text-emerald-600">-</span>
                       </template>

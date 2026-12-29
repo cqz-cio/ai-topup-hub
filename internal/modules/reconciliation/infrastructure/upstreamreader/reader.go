@@ -74,7 +74,7 @@ func (s *session) GetWithAmount(ctx context.Context, upstreamOrderID uint, upstr
 		if detail == nil {
 			return nil, fmt.Errorf("supplier returned no financial order detail")
 		}
-		return &reconciliationcontract.UpstreamOrder{Status: detail.Status, Amount: detail.Amount, Currency: detail.Currency}, nil
+		return &reconciliationcontract.UpstreamOrder{Status: detail.Status, Amount: detail.Amount, Currency: detail.Currency, AmountInOriginalCurrency: detail.AmountInOriginalCurrency}, nil
 	}
 	return s.Get(ctx, upstreamOrderID, upstreamOrderNo)
 }

@@ -20,6 +20,7 @@ type ServiceOptions struct {
 
 // Service 卡密库存服务。
 type Service struct {
+	mapped         *mappedStock
 	secretRepo     cardsecretcontract.Repository
 	batchRepo      cardsecretcontract.BatchRepository
 	transactions   cardsecretcontract.UnitOfWork

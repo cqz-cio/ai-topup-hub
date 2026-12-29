@@ -7,6 +7,7 @@ import (
 	mappingcontract "github.com/dujiao-next/internal/modules/catalog/mapping/contract"
 	mappingdomain "github.com/dujiao-next/internal/modules/catalog/mapping/domain"
 	productcontract "github.com/dujiao-next/internal/modules/catalog/product/contract"
+	productdomain "github.com/dujiao-next/internal/modules/catalog/product/domain"
 	siteconnectioncontract "github.com/dujiao-next/internal/modules/siteconnection/contract"
 	"github.com/dujiao-next/internal/platform/http/ginutil"
 	"github.com/dujiao-next/internal/platform/http/response"
@@ -110,10 +111,28 @@ func (h *AdminHandler) GetProductMapping(c *gin.Context) {
 		return
 	}
 
-	response.Success(c, gin.H{
-		"mapping":      mapping,
-		"sku_mappings": skuMappings,
-	})
+	type skuCost struct {
+		mappingdomain.SKUMapping
+		SupplierCurrency string `json:"supplier_currency,omitempty"`
+		CNYRate          string `json:"cny_rate,omitempty"`
+		CostCNY          string `json:"cost_cny,omitempty"`
+	}
+	byID := make(map[uint]productdomain.ProductSKU)
+	if mapping.Product != nil {
+		for _, sku := range mapping.Product.SKUs {
+			byID[sku.ID] = sku
+		}
+	}
+	rows := make([]skuCost, 0, len(skuMappings))
+	for _, link := range skuMappings {
+		row := skuCost{SKUMapping: link}
+		if sku := byID[link.LocalSKUID]; sku.SupplierCurrency != "" {
+			row.SupplierCurrency, row.CNYRate = sku.SupplierCurrency, sku.SupplierCNYRate.String()
+			row.CostCNY = sku.CostPriceAmount.Decimal.StringFixed(2)
+		}
+		rows = append(rows, row)
+	}
+	response.Success(c, gin.H{"mapping": mapping, "sku_mappings": rows})
 }
 
 // ImportUpstreamProductRequest 导入上游商品请求

@@ -76,15 +76,16 @@
     <div v-if="dashboard?.opened" class="rounded-2xl border bg-card p-7 shadow-sm">
       <div class="mb-4 flex items-center justify-between">
         <h3 class="text-lg font-bold text-foreground">{{ t('personalCenter.affiliate.commissionTitle') }}</h3>
-        <Button type="button" variant="outline" size="sm" @click="loadCommissions(commissionsPagination.page)">
+        <Button type="button" variant="outline" size="sm" :disabled="commissionsLoading" @click="loadCommissions(commissionsPagination.page)">
           {{ t('orders.filters.refresh') }}
         </Button>
       </div>
 
-      <div v-if="commissionsLoading" class="space-y-3">
+      <p v-if="commissionsFailed" role="alert" class="text-sm text-destructive">{{ t('walletEarnings.loadFailed') }}</p>
+        <div v-if="commissionsLoading" class="space-y-3">
         <div v-for="idx in 3" :key="idx" class="h-14 animate-pulse rounded-xl border bg-muted"></div>
       </div>
-      <div v-else-if="commissions.length === 0" class="rounded-xl border border-dashed px-4 py-6 text-sm text-muted-foreground">
+      <div v-else-if="!commissionsFailed && commissions.length === 0" class="rounded-xl border border-dashed px-4 py-6 text-sm text-muted-foreground">
         {{ t('personalCenter.affiliate.commissionEmpty') }}
       </div>
       <div v-else class="overflow-x-auto rounded-xl border">
@@ -124,15 +125,16 @@
     <div v-if="dashboard?.opened" class="rounded-2xl border bg-card p-7 shadow-sm">
       <div class="mb-4 flex items-center justify-between">
         <h3 class="text-lg font-bold text-foreground">{{ t('walletEarnings.legacy') }}</h3>
-        <Button type="button" variant="outline" size="sm" @click="loadWithdraws(withdrawsPagination.page)">
+        <Button type="button" variant="outline" size="sm" :disabled="withdrawsLoading" @click="loadWithdraws(withdrawsPagination.page)">
           {{ t('orders.filters.refresh') }}
         </Button>
       </div>
 
-      <div v-if="withdrawsLoading" class="space-y-3">
+      <p v-if="withdrawsFailed" role="alert" class="text-sm text-destructive">{{ t('walletEarnings.loadFailed') }}</p>
+        <div v-if="withdrawsLoading" class="space-y-3">
         <div v-for="idx in 3" :key="idx" class="h-14 animate-pulse rounded-xl border bg-muted"></div>
       </div>
-      <div v-else-if="withdraws.length === 0" class="rounded-xl border border-dashed px-4 py-6 text-sm text-muted-foreground">
+      <div v-else-if="!withdrawsFailed && withdraws.length === 0" class="rounded-xl border border-dashed px-4 py-6 text-sm text-muted-foreground">
         {{ t('personalCenter.affiliate.withdrawEmpty') }}
       </div>
       <div v-else class="overflow-x-auto rounded-xl border">
@@ -258,35 +260,45 @@ const loadDashboard = async () => {
   }
 }
 
+const commissionsFailed = ref(false)
+let commissionsVersion = 0
 const loadCommissions = async (page = 1) => {
+  const version = ++commissionsVersion
+  commissionsFailed.value = false
   commissionsLoading.value = true
   try {
     const response = await affiliateAPI.commissions({
       page,
       page_size: commissionsPagination.page_size,
     })
+    if (version !== commissionsVersion) return
     commissions.value = response.data.data || []
     Object.assign(commissionsPagination, response.data.pagination || commissionsPagination)
   } catch {
-    commissions.value = []
+    if (version === commissionsVersion) commissionsFailed.value = true
   } finally {
-    commissionsLoading.value = false
+    if (version === commissionsVersion) commissionsLoading.value = false
   }
 }
 
+const withdrawsFailed = ref(false)
+let withdrawsVersion = 0
 const loadWithdraws = async (page = 1) => {
+  const version = ++withdrawsVersion
+  withdrawsFailed.value = false
   withdrawsLoading.value = true
   try {
     const response = await affiliateAPI.withdraws({
       page,
       page_size: withdrawsPagination.page_size,
     })
+    if (version !== withdrawsVersion) return
     withdraws.value = response.data.data || []
     Object.assign(withdrawsPagination, response.data.pagination || withdrawsPagination)
   } catch {
-    withdraws.value = []
+    if (version === withdrawsVersion) withdrawsFailed.value = true
   } finally {
-    withdrawsLoading.value = false
+    if (version === withdrawsVersion) withdrawsLoading.value = false
   }
 }
 

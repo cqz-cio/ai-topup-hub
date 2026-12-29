@@ -1,8 +1,10 @@
 import { api } from './client'
+import type { UserPricingUpdate } from '@/utils/userPricing'
 import type {
   AdminCategory,
   AdminProduct,
   AdminFulfillment,
+  MarkDeliveredRequest,
   AdminCardSecret,
   AdminCoupon,
   AdminMemberLevel,
@@ -419,6 +421,7 @@ export const adminAPI = {
   getOrder: (id: number) => api.get(`/admin/orders/${id}`),
   updateOrderStatus: (id: number, data: { status: string }) => api.patch(`/admin/orders/${id}`, data),
   createFulfillment: (data: Partial<AdminFulfillment>) => api.post('/admin/fulfillments', data),
+  markDelivered: (id: number, data: MarkDeliveredRequest) => api.post(`/admin/orders/${id}/mark-delivered`, data),
   getOrderDelivery: (orderId: number) => api.get(`/admin/orders/${orderId}/fulfillment`, { cache: 'no-store' }),
   downloadFulfillment: (orderId: number) => api.get(`/admin/orders/${orderId}/fulfillment/download`, { blob: true, cache: 'no-store' }),
   getPayments: (params?: Record<string, unknown>) => api.get('/admin/payments', { params }),
@@ -433,8 +436,8 @@ export const adminAPI = {
   getUsers: (params?: Record<string, unknown>) => api.get('/admin/users', { params }),
   getUserLoginLogs: (params?: Record<string, unknown>) => api.get('/admin/user-login-logs', { params }),
   getUser: (id: number) => api.get(`/admin/users/${id}`),
-  getUserPrices: (id: number) => api.get(`/admin/users/${id}/prices`),
-  setUserPrices: (id: number, data: { prices: Array<{ product_id: number; sku_id: number; price_amount: string }> }) => api.put(`/admin/users/${id}/prices`, data),
+  getUserPrices: (id: number) => api.get(`/admin/users/${id}/prices`, { params: { include_fee: 1 } }),
+  setUserPrices: (id: number, data: UserPricingUpdate) => api.put(`/admin/users/${id}/prices`, data),
   getUserWallet: (id: number) => api.get(`/admin/users/${id}/wallet`),
   getWalletWithdraws: (params?: Record<string, unknown>) => api.get('/admin/wallet/withdraws', { params }),
   reviewWalletWithdraw: (id: number, data: { action: string; remark: string; payout_reference: string }) => api.post(`/admin/wallet/withdraws/${id}/review`, data),

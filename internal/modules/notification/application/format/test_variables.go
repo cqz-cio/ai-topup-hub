@@ -40,8 +40,8 @@ func BuildTestVariables(scene, locale string) map[string]interface{} {
 			"customer_email":  "zhangsan@example.com",
 			"recharge_no":     "RC202603230001",
 			"amount":          "100.00",
-			"currency":        "USD",
-			"paid_amount":     "101.60 USD",
+			"currency":        "CNY",
+			"paid_amount":     "101.60 CNY",
 			"payment_channel": "epay/alipay",
 		}
 	case constants.NotificationEventOrderPaidSuccess:
@@ -50,7 +50,7 @@ func BuildTestVariables(scene, locale string) map[string]interface{} {
 			"customer_email":            "zhangsan@example.com",
 			"order_no":                  "DJ202603230001",
 			"amount":                    "299.00",
-			"currency":                  "USD",
+			"currency":                  "CNY",
 			"payment_channel":           "epay/alipay",
 			"items_summary":             buildNotificationTestOrderItems(locale),
 			"fulfillment_items_summary": buildNotificationTestFulfillmentItems(locale),

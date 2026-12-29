@@ -242,12 +242,7 @@ func (h *UserGoogleHandler) respondGoogleLoginResult(c *gin.Context, result *Aut
 		return
 	}
 	h.recordLogin(c, result.User.Email, result.User.ID, constants.LoginLogStatusSuccess, "")
-	response.Success(c, gin.H{
-		"requires_totp": false,
-		"user":          userpresenter.NewUserAuthBriefResp(result.User),
-		"token":         result.Token,
-		"expires_at":    result.ExpiresAt.Format("2006-01-02T15:04:05Z07:00"),
-	})
+	writeLoginSession(c, result.User, result.Token, result.ExpiresAt, "")
 }
 
 // CreateGoogleRedirectLoginIntent creates a tenant-bound, single-use state for

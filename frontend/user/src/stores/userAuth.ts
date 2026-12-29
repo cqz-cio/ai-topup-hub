@@ -2,20 +2,22 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { userAuthAPI } from '../api'
+import { discardLegacyBearer, forgetSession, readSession, saveSession, sessionStorageKey } from '../utils/browserSession'
 
 export const useUserAuthStore = defineStore('user-auth', () => {
     const router = useRouter()
 
-    const token = ref<string>(localStorage.getItem('user_token') || '')
-    const storedUser = localStorage.getItem('user_profile')
+    discardLegacyBearer()
+    const token = ref(readSession())
     let parsedUser = null
     try {
+        const storedUser = token.value ? localStorage.getItem('user_profile') : null
         if (storedUser && storedUser !== 'undefined') {
             parsedUser = JSON.parse(storedUser)
         }
     } catch (e) {
         console.error('Failed to parse user profile from localStorage', e)
-        localStorage.removeItem('user_profile')
+        try { localStorage.removeItem('user_profile') } catch { /* Storage is unavailable. */ }
     }
     const user = ref<any>(parsedUser)
     const loading = ref(false)
@@ -26,21 +28,20 @@ export const useUserAuthStore = defineStore('user-auth', () => {
 
     const isAuthenticated = computed(() => !!token.value)
 
-    const setToken = (newToken: string) => {
-        token.value = newToken
-        localStorage.setItem('user_token', newToken)
+    const setSession = (csrf: string) => {
+        saveSession(csrf)
+        token.value = csrf
     }
 
     const setUser = (newUser: any) => {
         user.value = newUser
-        localStorage.setItem('user_profile', JSON.stringify(newUser))
+        try { localStorage.setItem('user_profile', JSON.stringify(newUser)) } catch { /* Use this tab's profile. */ }
     }
 
     const clearAuth = () => {
         token.value = ''
         user.value = null
-        localStorage.removeItem('user_token')
-        localStorage.removeItem('user_profile')
+        forgetSession()
     }
 
     const sendVerifyCode = async (payload: any) => {
@@ -57,10 +58,8 @@ export const useUserAuthStore = defineStore('user-auth', () => {
         loading.value = true
         try {
             const response = await userAuthAPI.register(payload)
-            const { token: accessToken, user: userData } = response.data.data
-            if (accessToken) {
-                setToken(accessToken)
-            }
+            const { csrf_token: csrf, user: userData } = response.data.data
+            setSession(csrf)
             if (userData) {
                 setUser(userData)
             }
@@ -96,8 +95,8 @@ export const useUserAuthStore = defineStore('user-auth', () => {
                 ...payload,
             })
             const data = response.data.data || {}
-            const { token: accessToken, user: userData } = data
-            setToken(accessToken)
+            const { csrf_token: csrf, user: userData } = data
+            setSession(csrf)
             setUser(userData)
             clearChallenge()
             return true
@@ -113,8 +112,8 @@ export const useUserAuthStore = defineStore('user-auth', () => {
             return { requiresTotp: true }
         }
         clearChallenge()
-        const { token: accessToken, user: userData } = data || {}
-        setToken(accessToken)
+        const { csrf_token: csrf, user: userData } = data || {}
+        setSession(csrf)
         setUser(userData)
         return { requiresTotp: false }
     }
@@ -192,10 +191,25 @@ export const useUserAuthStore = defineStore('user-auth', () => {
         setUser(nextUser)
     }
 
-    const logout = (redirect = '/auth/login') => {
+    const logout = async (redirect = '/auth/login', all = false) => {
+        const previous = readSession()
+        try {
+            await userAuthAPI.logout(all)
+        } catch (error: any) {
+            if (error?.status !== 401) {
+                window.alert(error?.message || '退出失败，请重试')
+                return
+            }
+        }
+        if (readSession() && readSession() !== previous) return
         clearAuth()
-        router.push(redirect)
+        await router.push(redirect)
     }
+
+    window.addEventListener('storage', event => {
+        if (event.key !== sessionStorageKey && event.key !== null) return
+        if (token.value !== readSession()) window.location.reload()
+    })
 
     return {
         token,
@@ -216,6 +230,7 @@ export const useUserAuthStore = defineStore('user-auth', () => {
         googleRedirectLogin,
         forgotPassword,
         syncUserProfile,
+        setSession,
         logout,
     }
 })

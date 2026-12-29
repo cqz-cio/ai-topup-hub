@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	fulfillmentdomain "github.com/dujiao-next/internal/modules/fulfillment/domain"
 	paymentdomain "github.com/dujiao-next/internal/modules/payment/domain"
 
 	"github.com/dujiao-next/internal/logger"
@@ -128,11 +129,12 @@ type AdminOrderPaymentItem struct {
 // AdminOrderDetail 管理端订单详情返回
 type AdminOrderDetail struct {
 	orderdomain.Order
-	UserEmail       string                  `json:"user_email,omitempty"`
-	UserDisplayName string                  `json:"user_display_name,omitempty"`
-	CouponCode      string                  `json:"coupon_code,omitempty"`
-	PromotionName   string                  `json:"promotion_name,omitempty"`
-	Payments        []AdminOrderPaymentItem `json:"payments,omitempty"`
+	ManualDeliveries map[uint]*fulfillmentdomain.ManualMark `json:"manual_deliveries,omitempty"`
+	UserEmail        string                                 `json:"user_email,omitempty"`
+	UserDisplayName  string                                 `json:"user_display_name,omitempty"`
+	CouponCode       string                                 `json:"coupon_code,omitempty"`
+	PromotionName    string                                 `json:"promotion_name,omitempty"`
+	Payments         []AdminOrderPaymentItem                `json:"payments,omitempty"`
 }
 
 // AdminListOrders 管理端订单列表
@@ -220,6 +222,7 @@ func (h *AdminHandler) AdminListOrders(c *gin.Context) {
 
 // AdminGetOrder 管理端订单详情
 func (h *AdminHandler) AdminGetOrder(c *gin.Context) {
+	ginutil.PrivateNoStore(c)
 	orderID, err := ginutil.ParseParamUint(c, "id")
 	if err != nil {
 		ginutil.RespondError(c, response.CodeBadRequest, "error.order_item_invalid", nil)
@@ -351,13 +354,25 @@ func (h *AdminHandler) AdminGetOrder(c *gin.Context) {
 		})
 	}
 
+	// Do not serialize operator remarks with fulfillment payloads or order lists.
+	marks := make(map[uint]*fulfillmentdomain.ManualMark)
+	addMark := func(o *orderdomain.Order) {
+		if o.Fulfillment != nil && o.Fulfillment.ManualMark != nil {
+			marks[o.ID] = o.Fulfillment.ManualMark
+		}
+	}
+	addMark(order)
+	for i := range order.Children {
+		addMark(&order.Children[i])
+	}
 	response.Success(c, AdminOrderDetail{
-		Order:           orderpresenter.AdminOrderMetadata(*order),
-		UserEmail:       email,
-		UserDisplayName: displayName,
-		CouponCode:      couponCode,
-		PromotionName:   promotionName,
-		Payments:        paymentItems,
+		ManualDeliveries: marks,
+		Order:            orderpresenter.AdminOrderMetadata(*order),
+		UserEmail:        email,
+		UserDisplayName:  displayName,
+		CouponCode:       couponCode,
+		PromotionName:    promotionName,
+		Payments:         paymentItems,
 	})
 }
 

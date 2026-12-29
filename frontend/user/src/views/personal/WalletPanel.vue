@@ -32,6 +32,7 @@
     <WalletTransactionList
       :loading="loading"
       :transactions="transactions"
+      :failed="transactionsFailed"
       :current-page="pagination.page"
       :total-pages="pagination.total_page"
       @refresh="refreshCurrentPage"
@@ -284,19 +285,24 @@ const loadWallet = async () => {
   wallet.value = response.data.data
 }
 
+const transactionsFailed = ref(false)
+let transactionsVersion = 0
 const loadTransactions = async (page = 1) => {
+  const version = ++transactionsVersion
+  transactionsFailed.value = false
   loading.value = true
   try {
     const response = await walletAPI.transactions({
       page,
       page_size: pagination.value.page_size,
     })
+    if (version !== transactionsVersion) return
     transactions.value = response.data.data || []
     pagination.value = response.data.pagination || pagination.value
   } catch {
-    transactions.value = []
+    if (version === transactionsVersion) transactionsFailed.value = true
   } finally {
-    loading.value = false
+    if (version === transactionsVersion) loading.value = false
   }
 }
 

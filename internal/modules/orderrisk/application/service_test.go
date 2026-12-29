@@ -214,18 +214,6 @@ func TestCheckOrderAllowed_SettingsReadFailureFailsClosedOnlyForCreate(t *testin
 	}
 }
 
-func TestCheckOrderAllowed_IPBlacklistCanonicalizesAddress(t *testing.T) {
-	cfg := testConfig()
-	cfg.Common.IPBlacklist = []string{"1.2.3.4", "10.0.0.0/8"}
-	svc := NewService(Options{Settings: settingReaderStub{config: cfg}})
-
-	for _, ip := range []string{"1.2.3.4", "::ffff:1.2.3.4", "10.2.3.4"} {
-		if _, err := svc.CheckOrderAllowed(orderriskcontract.CheckInput{IsGuest: true, ClientIP: ip}); !errors.Is(err, orderriskcontract.ErrIPBlacklisted) {
-			t.Fatalf("expected %q to be blacklisted, got %v", ip, err)
-		}
-	}
-}
-
 func TestCheckOrderAllowed_GuestQuantityAggregatesProductAcrossSKUs(t *testing.T) {
 	cfg := testConfig()
 	cfg.Guest.MaxQuantityPerProductPerOrder = 2

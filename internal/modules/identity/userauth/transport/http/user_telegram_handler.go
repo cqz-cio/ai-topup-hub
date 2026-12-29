@@ -185,12 +185,7 @@ func respondTelegramLoginSuccess(c *gin.Context, h *UserTelegramHandler, res *Au
 		return
 	}
 	h.recordLogin(c, res.User.Email, res.User.ID, constants.LoginLogStatusSuccess, "", constants.LoginLogSourceTelegram)
-	response.Success(c, gin.H{
-		"requires_totp": false,
-		"user":          userpresenter.NewUserAuthBriefResp(res.User),
-		"token":         res.Token,
-		"expires_at":    res.ExpiresAt.Format("2006-01-02T15:04:05Z07:00"),
-	})
+	writeLoginSession(c, res.User, res.Token, res.ExpiresAt, "telegram")
 }
 
 // UserTelegramLogin Telegram 登录。

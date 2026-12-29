@@ -1,6 +1,9 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { NavigationFailureType, isNavigationFailure, useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import { eligibleForRenewal, rememberXRWait, resumeXRWait, xrCountdown, type XRAction, type XRState } from '../utils/xrpayConcurrency'
+import { parseXRPayReview, takeXRPayReview, type XRPayReview } from '../utils/xrpayReview'
+import { alipayAmountCopy } from '../components/payment/alipayAmountCopy'
 import { guestOrderAPI, paymentAPI, userOrderAPI, walletAPI } from '../api'
 import { useAppStore } from '../stores/app'
 import { useTelegramMiniAppStore } from '../stores/telegramMiniApp'
@@ -22,6 +25,8 @@ import {
   type PaymentResetReason,
 } from '../utils/paymentResumePolicy'
 import { rememberPaymentBlockFocus, showPaymentBlock } from './usePaymentBlock'
+import { confirmWalletPayment } from './useWalletConfirmation'
+import { payWithConfirmation } from '../utils/walletConfirmation'
 import { readPaymentBlock } from '../utils/paymentBlock'
 import { paymentDeadlineExpired, usdtPaymentWindowMessage } from '../utils/usdtPaymentWindow'
 import QRCode from 'qrcode'
@@ -43,6 +48,18 @@ export function usePayment() {
   const submitting = ref(false)
   const order = ref<any>(null)
   const paymentResult = ref<any>(null)
+  const xrState = ref<XRState | null>(null)
+  let xrPollAt = 0
+  let xrDisposed = false
+  const xrpayReview = ref<XRPayReview | null>(null)
+  const xrpayReviewVersion = ref(0)
+  const dismissXRPayReview = () => { xrpayReview.value = null }
+  const openXRPayReview = (review: XRPayReview) => {
+    selectedChannelId.value = review.channel_id
+    useBalance.value = review.use_balance
+    xrpayReviewVersion.value++
+    xrpayReview.value = review
+  }
   const error = ref('')
   const selectedChannelId = ref<number | null>(null)
   const copied = ref(false)
@@ -125,10 +142,17 @@ export function usePayment() {
     if (orderNo !== '') return orderNo
     return readRouteQueryValue('out_trade_no')
   })
-  const orderNoResolved = computed(() => {
-    return order.value?.order_no || orderNoQuery.value || ''
+  const initialOrder = orderNoQuery.value
+  const initialGuest = isGuest.value
+  const currentPage = () => !xrDisposed && route.name === 'payment'
+    && initialOrder === orderNoQuery.value && initialGuest === isGuest.value
+  const orderNoResolved = computed(() => orderNoQuery.value || '')
+  const currentOrder = () => currentPage() && !!initialOrder && order.value?.order_no === initialOrder
+  const backLink = computed(() => {
+    const id = encodeURIComponent(orderNoResolved.value)
+    if (isGuest.value) return id ? '/guest/orders/' + id : '/guest/orders'
+    return id ? '/orders/' + id : '/me/orders'
   })
-  const backLink = computed(() => (isGuest.value ? '/guest/orders' : '/me/orders'))
   const hasGuestAuth = computed(() => Boolean(guestAuth.value.email && guestAuth.value.order_password))
   const showGuestAuthForm = computed(() => isGuest.value && (!hasGuestAuth.value || guestAuthError.value))
   const walletOnlyPayment = computed(() => !!appStore.config?.wallet_only_payment)
@@ -191,6 +215,34 @@ export function usePayment() {
 
   const paymentChannelType = computed(() => String(paymentResult.value?.channel_type || resultChannel.value?.channel_type || '').toLowerCase())
 
+  // Only XRPay Alipay supplies this capability on the shop's Epay channels.
+  // Keep QR content, payment links and automatic redirects behind the same check.
+  const isXRPayAlipay = computed(() => paymentProviderType.value === 'epay' &&
+    paymentChannelType.value === 'alipay' && paymentResult.value?.verify_on_refresh === true)
+  const alipayCheckAmount = computed(() => {
+    if (!isXRPayAlipay.value) return ''
+    const payment = paymentResult.value
+    const raw = [payment.payable_amount, payment.amount, payment.online_pay_amount]
+      .find(value => value != null && value !== '')
+    if (!/^\d+(?:\.\d{1,2})?$/.test(String(raw))) return ''
+    const cents = amountToCents(raw)
+    const currency = String(payment.currency || order.value?.currency || '').toUpperCase()
+    // Never substitute the order total after a wallet deduction or customer surcharge.
+    return currency === 'CNY' && cents !== null && cents > 0 ? centsToAmount(cents) : ''
+  })
+  const alipayCheckVersion = ref(0)
+  const alipayConfirmed = ref(false)
+  const alipayLocked = computed(() => isXRPayAlipay.value && !alipayConfirmed.value)
+  watch([
+    paymentResult, currentPaymentID, orderNoResolved, isXRPayAlipay, alipayCheckAmount,
+    () => paymentResult.value?.channel_id,
+    () => paymentResult.value?.qr_code,
+    () => paymentResult.value?.pay_url,
+  ], () => {
+    alipayConfirmed.value = false
+    alipayCheckVersion.value++
+  }, { flush: 'sync' })
+
   const interactionMode = computed(() => String(paymentResult.value?.interaction_mode || '').trim().toLowerCase())
   const paymentPresentationMode = computed(() => resolvePaymentPresentationMode(interactionMode.value))
 
@@ -213,6 +265,7 @@ export function usePayment() {
   const paymentGuideTip = computed(() => directUSDTPayment.value?.tip ?? (paymentPresentationMode.value === 'redirect' ? t('payment.redirectTip') : t('payment.qrTip')))
 
   const showPayLink = computed(() => {
+    if (alipayLocked.value) return false
     return paymentPresentationMode.value === 'redirect' || Boolean(payLink.value)
   })
   const isTelegramMiniApp = computed(() => telegramMiniAppStore.isMiniApp && telegramMiniAppStore.isReady)
@@ -221,8 +274,8 @@ export function usePayment() {
     isTelegramMiniApp.value ? t('payment.redirectOpenedTelegram') : t('payment.redirectOpened')
   ))
 
-  const payLink = computed(() => String(paymentResult.value?.pay_url || '').trim())
-  const qrCodeContent = computed(() => String(paymentResult.value?.qr_code || '').trim())
+  const payLink = computed(() => alipayLocked.value ? '' : String(paymentResult.value?.pay_url || '').trim())
+  const qrCodeContent = computed(() => alipayLocked.value ? '' : String(paymentResult.value?.qr_code || '').trim())
   const cryptoWalletAddress = computed(() => String(paymentResult.value?.wallet_address || '').trim())
   const cryptoChainAmount = computed(() => String(paymentResult.value?.chain_amount || '').trim())
   const cryptoChain = computed(() => String(paymentResult.value?.chain || '').trim())
@@ -297,8 +350,13 @@ export function usePayment() {
   const qrImageUrl = ref('')
   const qrRenderVersion = ref(0)
 
+  // Render in memory during the reading interval. The UI still hides
+  // both the image and any link until this exact payment is confirmed.
+  const qrToPrepare = computed(() => isXRPayAlipay.value && paymentResult.value?.xrpay_flex
+    ? String(paymentResult.value.qr_code || '').trim() || qrDisplayContent.value
+    : qrDisplayContent.value)
   const renderQRCodeImage = async () => {
-    const qr = qrDisplayContent.value
+    const qr = qrToPrepare.value
     const currentVersion = qrRenderVersion.value + 1
     qrRenderVersion.value = currentVersion
     if (!qr) {
@@ -329,7 +387,7 @@ export function usePayment() {
   }
 
   watch(
-    () => qrDisplayContent.value,
+    () => qrToPrepare.value,
     () => {
       void renderQRCodeImage()
     },
@@ -351,6 +409,31 @@ export function usePayment() {
   const orderExpired = computed(() => paymentDeadlineExpired(
     [paymentResult.value?.expires_at, order.value?.expires_at], now.value, Boolean(usdtPayment.value)
   ))
+  // A five-minute payment can end before the product order. Drop the
+  // old code and let the buyer explicitly review another payment.
+  const xrpayWindowEnded = (payment: any, time: number) =>
+    payment?.verify_on_refresh === true && paymentDeadlineExpired([payment.expires_at], time)
+
+  watch([now, paymentResult, cachedPayment], () => {
+    if (xrpayWindowEnded(cachedPayment.value, now.value)) cachedPayment.value = null
+    if (!isXRPayAlipay.value || !xrpayWindowEnded(paymentResult.value, now.value)) return
+    paymentResult.value = null
+    openedPayWindow.value = false
+    if (order.value?.status === 'pending_payment' && !paymentDeadlineExpired([order.value.expires_at], now.value)) {
+      error.value = alipayAmountCopy(locale.value).expired
+    }
+  })
+
+  const xrQueueView = computed(() => !!xrState.value && !paymentResult.value &&
+    order.value?.status === 'pending_payment' && !orderExpired.value)
+  const xrTimeLeft = computed(() => xrCountdown(xrState.value?.until, now.value))
+  const canRenew = computed(() => isXRPayAlipay.value &&
+    eligibleForRenewal(paymentResult.value, order.value, now.value))
+  const clearXRState = () => {
+    xrState.value = null
+    rememberXRWait(orderNoResolved.value, isGuest.value)
+  }
+
   const orderCanceled = computed(() => order.value?.status === 'canceled')
   const paymentAlert = computed<PageAlert | null>(() => {
     if (redirecting.value) {
@@ -389,7 +472,8 @@ export function usePayment() {
   const countdownText = computed(() => {
     if (remainingMs.value === null) return '-'
     if (remainingMs.value <= 0) return t('payment.countdownExpired')
-    const totalSeconds = Math.max(0, Math.floor(remainingMs.value / 1000))
+    const rawSeconds = remainingMs.value / 1000
+    const totalSeconds = isXRPayAlipay.value ? Math.ceil(rawSeconds) : Math.floor(rawSeconds)
     const minutes = Math.floor(totalSeconds / 60)
     const seconds = totalSeconds % 60
     return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
@@ -418,6 +502,7 @@ export function usePayment() {
     return formatMoney(String(paymentResult.value?.fee_amount || '0'), order.value?.currency)
   })
   const payableAmountDisplay = computed(() => {
+    if (isXRPayAlipay.value) return alipayCheckAmount.value ? formatMoney(alipayCheckAmount.value, 'CNY') : '—'
     if (paymentResult.value?.payable_amount !== undefined && paymentResult.value?.payable_amount !== null && paymentResult.value?.payable_amount !== '') {
       return formatMoney(String(paymentResult.value.payable_amount), payableAmountCurrency.value)
     }
@@ -515,6 +600,8 @@ export function usePayment() {
     return formatMoney(String(paymentResult.value.wallet_paid_amount), order.value?.currency)
   })
   const paymentOnlinePayDisplay = computed(() => {
+    // A mixed payment's online_pay_amount excludes the customer fee. Show the gross Alipay amount.
+    if (isXRPayAlipay.value && customerFeeApplied.value) return payableAmountDisplay.value
     if (paymentResult.value?.online_pay_amount === undefined || paymentResult.value?.online_pay_amount === null || paymentResult.value?.online_pay_amount === '') {
       return '-'
     }
@@ -577,7 +664,11 @@ export function usePayment() {
     }
   }
 
+  let orderVersion = 0
   const loadOrder = async (options?: { silent?: boolean }) => {
+    if (!currentPage()) return
+    const version = ++orderVersion
+    const accepts = () => currentPage() && version === orderVersion
     const silent = options?.silent && !!order.value
     if (!silent) {
       loading.value = true
@@ -599,6 +690,8 @@ export function usePayment() {
           email: guestAuth.value.email,
           order_password: guestAuth.value.order_password,
         }, { silentBusinessError: true })
+        if (!accepts()) return
+        if (response.data.data?.order_no !== initialOrder) throw new Error(t('payment.orderNotFound'))
         order.value = response.data.data
         guestAuthError.value = ''
       } else {
@@ -609,9 +702,12 @@ export function usePayment() {
           return
         }
         const response = await userOrderAPI.detail(orderNoQuery.value, { silentBusinessError: true })
+        if (!accepts()) return
+        if (response.data.data?.order_no !== initialOrder) throw new Error(t('payment.orderNotFound'))
         order.value = response.data.data
       }
     } catch (err) {
+      if (!accepts()) return
       if (!silent) {
         order.value = null
         orderPaymentChannels.value = []
@@ -622,7 +718,7 @@ export function usePayment() {
       }
     } finally {
       try {
-        if (order.value) {
+        if (accepts() && order.value) {
           if (orderCanceled.value) {
             if (!silent) {
               error.value = t('payment.orderCanceled')
@@ -639,11 +735,18 @@ export function usePayment() {
           }
           if (!paymentResult.value && !latestLoaded.value && order.value.status === 'pending_payment') {
             latestLoaded.value = true
-            await loadLatestPayment()
+            const review = takeXRPayReview(orderNoResolved.value, isGuest.value)
+            const queue = resumeXRWait(orderNoResolved.value, isGuest.value)
+            if (review) openXRPayReview(review)
+            else if (queue) {
+              xrState.value = queue
+              xrPollAt = 0
+              startCountdown()
+            } else await loadLatestPayment()
           }
         }
       } finally {
-        if (!silent) {
+        if (accepts() && !silent) {
           loading.value = false
         }
       }
@@ -670,11 +773,20 @@ export function usePayment() {
   const shouldCaptureCurrentPayment = () => {
     if (!currentPaymentID()) return false
     if (!order.value || order.value.status !== 'pending_payment') return false
+    if (isXRPayAlipay.value) return true
     return paymentProviderType.value === 'official' && ['wechat', 'alipay'].includes(paymentChannelType.value)
   }
 
+  let lastEpayCheck = { id: 0, at: 0 }
   const captureCurrentPayment = async (options?: { silent?: boolean }) => {
     if (capturing.value || !shouldCaptureCurrentPayment()) return
+    if (paymentProviderType.value === 'epay') {
+      const id = Number(currentPaymentID())
+      const now = Date.now()
+      if (options?.silent && (document.visibilityState === 'hidden' ||
+        (lastEpayCheck.id === id && now - lastEpayCheck.at < 15000))) return
+      lastEpayCheck = { id, at: now }
+    }
     capturing.value = true
     if (!options?.silent) {
       error.value = ''
@@ -723,7 +835,7 @@ export function usePayment() {
   }
 
   const handleCopyPayLink = async () => {
-    if (!payLink.value) return
+    if (!payLink.value || xrpayWindowEnded(paymentResult.value, appStore.getServerTime())) return
     try {
       await copyText(payLink.value)
       copied.value = true
@@ -774,7 +886,7 @@ export function usePayment() {
   }
 
   const openPayLinkInCompatibleWindow = (automatic = false) => {
-    if (!payLink.value) return
+    if (!payLink.value || xrpayWindowEnded(paymentResult.value, appStore.getServerTime())) return
     if (isTelegramMiniApp.value) {
       telegramMiniAppStore.openLink(payLink.value)
     } else if (resolvePaymentLinkNavigationTarget(automatic) === 'current-tab') {
@@ -795,8 +907,17 @@ export function usePayment() {
   }
 
   const handleOpenPayLink = async () => {
+    if (alipayLocked.value) return
     error.value = ''
     if (await revalidatePayment()) openPayLinkInCompatibleWindow(true)
+  }
+
+  const confirmAlipayAmount = (version: number) => {
+    if (version !== alipayCheckVersion.value || !alipayLocked.value || !alipayCheckAmount.value) return
+    now.value = appStore.getServerTime()
+    if (!showResultView.value) return
+    alipayConfirmed.value = true
+    if (shouldAutoOpenPaymentLink(paymentResult.value)) void handleOpenPayLink()
   }
 
   const presentPaymentBlock = (err: unknown) => {
@@ -820,17 +941,18 @@ export function usePayment() {
     readinessChecking = true
     readinessCheckedAt = Date.now()
     const checkedOrderNo = orderNoResolved.value
-    const paymentID = Number(paymentResult.value.payment_id || paymentResult.value.id)
+    const paymentID = currentPaymentID()
+    const stillCurrent = () => currentOrder() && checkedOrderNo === orderNoResolved.value && paymentID === currentPaymentID()
     try {
       const response = isGuest.value
         ? await guestOrderAPI.latestPayment({ order_no: checkedOrderNo, ...guestAuth.value })
         : await paymentAPI.latest({ order_no: checkedOrderNo })
       const current = response.data.data
-      if (checkedOrderNo !== orderNoResolved.value) return false
+      if (!stillCurrent()) return false
       if (Number(current?.payment_id || current?.id) !== paymentID) throw new Error(t('payment.createFailed'))
       return true
     } catch (err: any) {
-      if (checkedOrderNo !== orderNoResolved.value) return false
+      if (!stillCurrent()) return false
       paymentResult.value = null
       cachedPayment.value = null
       presentPaymentBlock(err)
@@ -839,11 +961,14 @@ export function usePayment() {
     } finally { readinessChecking = false }
   }
 
+  let latestVersion = 0
   const loadLatestPayment = async () => {
+    if (!currentOrder()) return
     if (!order.value || order.value.status !== 'pending_payment') return
     if (paymentResult.value) return
     if (isGuest.value && !hasGuestAuth.value) return
     if (!orderNoResolved.value) return
+    const version = ++latestVersion
     try {
       let response
       if (isGuest.value) {
@@ -856,6 +981,8 @@ export function usePayment() {
         response = await paymentAPI.latest({ order_no: orderNoResolved.value })
       }
       const data = response.data.data
+      if (!currentOrder() || version !== latestVersion || paymentResult.value || order.value.status !== 'pending_payment') return
+      if (data?.order_no && data.order_no !== initialOrder) return
       if (data && (data.pay_url || data.qr_code)) {
         cachedPayment.value = data
         paymentResult.value = data
@@ -864,12 +991,12 @@ export function usePayment() {
         void captureCurrentPayment({ silent: true })
         startCountdown()
         // 对 redirect / WAP / page 跳转类模式自动进入收银台。
-        if (shouldAutoOpenPaymentLink(data)) {
+        if (!isXRPayAlipay.value && shouldAutoOpenPaymentLink(data)) {
           openPayLinkInCompatibleWindow(true)
         }
       }
     } catch (err: any) {
-      if (presentPaymentBlock(err)) error.value = err.message
+      if (currentOrder() && version === latestVersion && presentPaymentBlock(err)) error.value = err.message
       // 没有历史支付记录时忽略错误
     }
   }
@@ -943,6 +1070,7 @@ export function usePayment() {
         await paymentAPI.capture(paymentID)
       }
       await debouncedLoadOrder({ silent: true })
+      if (!currentPage()) return
       await router.replace({
         path: route.path,
         query: buildPayRouteQuery(),
@@ -980,6 +1108,7 @@ export function usePayment() {
         await paymentAPI.capture(paymentID)
       }
       await debouncedLoadOrder({ silent: true })
+      if (!currentPage()) return
       await router.replace({
         path: route.path,
         query: buildPayRouteQuery(),
@@ -1002,6 +1131,7 @@ export function usePayment() {
       await debouncedLoadOrder({ silent: true })
       await loadLatestPayment()
     } finally {
+      if (!currentPage()) return
       await router.replace({
         path: route.path,
         query: buildPayRouteQuery(),
@@ -1009,18 +1139,32 @@ export function usePayment() {
     }
   }
 
-  const performPayment = async () => {
+  const performPayment = async (review?: XRPayReview, action?: XRAction) => {
+    if (!currentOrder() || order.value?.status !== 'pending_payment' || submitting.value || xrpayReview.value) return
+    latestVersion++
+    const requestedOrder = orderNoResolved.value
+    const guest = isGuest.value
+    const originalID = currentPaymentID()
+    const renew = action === 'quote' || action === 'renew'
+    const previous = xrState.value
+    if (renew && (!canRenew.value || !originalID)) return
+    if (action === 'renew' && (!previous || previous.state !== 'quote' || previous.payment_id !== originalID)) return
+    const stillCurrent = () => currentOrder() && requestedOrder === orderNoResolved.value && guest === isGuest.value
+    if (review && (review.order_no !== requestedOrder || order.value?.status !== 'pending_payment')) return
+    const channelId = action ? Number(renew ? paymentResult.value?.channel_id : previous?.channel_id)
+      : review?.channel_id ?? selectedChannelId.value
+    now.value = appStore.getServerTime()
     rememberPaymentBlockFocus()
     error.value = ''
     if (!orderNoResolved.value) {
       error.value = t('payment.orderNotFound')
       return
     }
-    if (requiresOnlineChannel.value && !selectedChannelId.value) {
+    if (!review && !action && requiresOnlineChannel.value && !channelId) {
       error.value = t('payment.selectChannelError')
       return
     }
-    if (requiresOnlineChannel.value && selectedChannelAmountHint.value) {
+    if (!review && !action && requiresOnlineChannel.value && selectedChannelAmountHint.value) {
       error.value = selectedChannelAmountHint.value
       return
     }
@@ -1034,7 +1178,12 @@ export function usePayment() {
     }
     submitting.value = true
     try {
-      if (isGuest.value) {
+      const proof = action ? { xrpay_action: {
+        action, ...(renew ? { payment_id: originalID } : {}),
+        ...(action === 'renew' ? { amount: previous?.amount, token: previous?.token } : {}),
+      } } : review ? { xrpay_token: review.token } : {}
+      let created
+      if (guest) {
         if (!hasGuestAuth.value) {
           error.value = t('payment.guestAuthRequired')
           return
@@ -1042,62 +1191,118 @@ export function usePayment() {
         const response = await guestOrderAPI.createPayment({
           email: guestAuth.value.email,
           order_password: guestAuth.value.order_password,
-          order_no: orderNoResolved.value,
-          channel_id: selectedChannelId.value,
+          order_no: requestedOrder,
+          channel_id: channelId,
+          ...proof,
         })
-        paymentResult.value = response.data.data
-        if (paymentResult.value?.pay_url || paymentResult.value?.qr_code) {
-          cachedPayment.value = paymentResult.value
-        }
-        openedPayWindow.value = false
-        startPolling()
-        void captureCurrentPayment({ silent: true })
+        created = response.data.data
       } else {
         const payload: any = {
-          order_no: orderNoResolved.value,
-          use_balance: useBalance.value,
+          order_no: requestedOrder,
+          use_balance: review?.use_balance ?? (action ? previous?.use_balance : undefined) ?? useBalance.value,
+          ...proof,
         }
-        if (requiresOnlineChannel.value && selectedChannelId.value) {
-          payload.channel_id = selectedChannelId.value
+        if ((action || review || requiresOnlineChannel.value) && channelId) payload.channel_id = channelId
+        const pay = (order_no: string) => {
+          if (!stillCurrent() || order_no !== requestedOrder || order.value?.status !== 'pending_payment') {
+            throw new Error(t('payment.orderNotFound'))
+          }
+          return paymentAPI.create({ ...payload, order_no })
         }
-        const response = await paymentAPI.create(payload)
-        const created = response.data.data || {}
-        if (created.order_paid && !created.payment_id) {
-          paymentResult.value = null
-          cachedPayment.value = null
-          selectedChannelId.value = null
-          useBalance.value = false
-          stopPolling()
-          stopCountdown()
-          await Promise.all([
-            debouncedLoadOrder({ silent: true }),
-            loadWallet(),
-          ])
-          redirectToOrderDetail()
+        const response = await payWithConfirmation(() => pay(requestedOrder), confirmWalletPayment, pay)
+        created = response.data.data
+      }
+      if (!stillCurrent() || (action && (order.value?.status !== 'pending_payment' || orderExpired.value))) return
+      if (!created) throw new Error(t('payment.createFailed'))
+      if (created.xrpay_state) {
+        const response = created.xrpay_state as XRState
+        if (renew && (currentPaymentID() !== originalID || !canRenew.value)) return
+        if (response.state === 'left') {
+          clearXRState()
+          if (action !== 'leave') await loadLatestPayment()
           return
         }
-        paymentResult.value = created
-        if (paymentResult.value?.pay_url || paymentResult.value?.qr_code) {
-          cachedPayment.value = paymentResult.value
-        }
-        openedPayWindow.value = false
-        startPolling()
-        void captureCurrentPayment({ silent: true })
-        await loadWallet()
+        xrState.value = response
+        if (!renew) rememberXRWait(requestedOrder, guest, response)
+        xrPollAt = appStore.getServerTime() + 3000
+        startCountdown()
+        return
       }
-      window.scrollTo({ top: 0, behavior: 'smooth' })
-      if (shouldAutoOpenPaymentLink(paymentResult.value)) {
+      clearXRState()
+      if (created.xrpay_review) {
+        const quote = parseXRPayReview(created.xrpay_review, requestedOrder, guest)
+        if (!quote || quote.channel_id !== channelId) throw new Error(t('payment.createFailed'))
+        openXRPayReview(quote)
+        return
+      }
+      if (created.order_paid && !created.payment_id) {
+        paymentResult.value = null
+        cachedPayment.value = null
+        selectedChannelId.value = null
+        useBalance.value = false
+        stopPolling()
+        stopCountdown()
+        await Promise.all([debouncedLoadOrder({ silent: true }), guest ? Promise.resolve() : loadWallet()])
+        if (stillCurrent()) redirectToOrderDetail()
+        return
+      }
+      if (action && (!created.payment_id || !created.qr_code && !created.pay_url)) throw new Error(t('payment.createFailed'))
+      paymentResult.value = created
+      // An old pending link or a changed amount still needs its own check.
+      if (review && isXRPayAlipay.value && review.amount === alipayCheckAmount.value &&
+          review.channel_id === Number(created.channel_id)) {
+        alipayConfirmed.value = true
+      }
+      if (created.pay_url || created.qr_code) cachedPayment.value = created
+      openedPayWindow.value = false
+      startPolling()
+      void captureCurrentPayment({ silent: true })
+      if (!guest) await loadWallet()
+      if (!stillCurrent()) return
+      // PaymentResultPanel scrolls the newly displayed QR into view on small screens.
+      if (!(review && isXRPayAlipay.value && showQRCode.value && window.matchMedia('(max-width: 640px)').matches)) {
+        window.scrollTo({ top: 0, behavior: 'smooth' })
+      }
+      if (!alipayLocked.value && shouldAutoOpenPaymentLink(paymentResult.value)) {
         openPayLinkInCompatibleWindow(true)
       }
     } catch (err: any) {
-      presentPaymentBlock(err)
+      if (!stillCurrent()) return
+      if (action === 'renew') {
+        clearXRState()
+        paymentResult.value = null
+        cachedPayment.value = null
+        await loadLatestPayment()
+      } else if (action === 'leave') clearXRState()
+      else if (action) xrPollAt = appStore.getServerTime() + 6000
+      if (presentPaymentBlock(err)) clearXRState()
       error.value = err.message || t('payment.createFailed')
     } finally {
       submitting.value = false
     }
   }
 
-  const handlePayment = debounceAsync(performPayment, 200)
+  const xrAction = (action: XRAction) => performPayment(undefined, action)
+  watch(now, (time) => {
+    if (xrDisposed || !xrQueueView.value || !xrState.value || submitting.value ||
+      document.visibilityState === 'hidden' || time < xrPollAt) return
+    const phase = xrState.value.state
+    if (phase === 'ready' && xrTimeLeft.value !== '00:00') return
+    if (!['waiting', 'processing', 'ready'].includes(phase)) return
+    xrPollAt = time + 3000
+    void xrAction('poll')
+  })
+  watch([currentPaymentID, () => order.value?.status], ([id, status], [oldId]) => {
+    if (status && status !== 'pending_payment' || oldId && oldId !== id) clearXRState()
+  })
+  const confirmXRPayReview = async (version: number) => {
+    const quote = xrpayReview.value
+    if (!quote || version !== xrpayReviewVersion.value || submitting.value) return
+    dismissXRPayReview()
+    await performPayment(quote)
+  }
+
+  const handlePayment = debounceAsync(() => performPayment(), 200)
 
   const shouldRedirect = (status?: string) => {
     if (!status) return false
@@ -1110,7 +1315,7 @@ export function usePayment() {
   }
 
   const redirectToOrderDetail = () => {
-    if (redirected.value || redirecting.value) return
+    if (!currentOrder() || redirected.value || redirecting.value) return
     const resolvedOrderNo = String(order.value?.order_no || orderNoQuery.value || '').trim()
     if (!resolvedOrderNo) return
 
@@ -1135,6 +1340,7 @@ export function usePayment() {
     }
 
     redirectTimer.value = window.setTimeout(async () => {
+      if (!currentOrder()) return
       try {
         const failure = await router.push(target)
         if (failure && !isNavigationFailure(failure, NavigationFailureType.duplicated)) {
@@ -1154,6 +1360,8 @@ export function usePayment() {
   }
 
   const resetPayment = (reason: PaymentResetReason = 'generic') => {
+    latestVersion++
+    dismissXRPayReview()
     const resetPolicy = getPaymentResetPolicy(reason)
     if (resetPolicy.stopActivePaymentWatch) {
       stopPolling()
@@ -1168,17 +1376,6 @@ export function usePayment() {
     if (resetPolicy.clearSelectedChannel) {
       selectedChannelId.value = null
     }
-  }
-
-  const resetPaymentRouteState = () => {
-    stopPolling()
-    stopCountdown()
-    resetPayment('route_change')
-    cachedPayment.value = null
-    selectedChannelId.value = null
-    order.value = null
-    orderPaymentChannels.value = []
-    orderPaymentChannelsLoaded.value = false
   }
 
   const restoreCachedPayment = async () => {
@@ -1260,7 +1457,12 @@ export function usePayment() {
     return '-'
   }
 
+  const syncVisibleDeadline = () => {
+    if (document.visibilityState === 'visible') now.value = appStore.getServerTime()
+  }
+
   onMounted(() => {
+    document.addEventListener('visibilitychange', syncVisibleDeadline)
     if (isRechargeReturn.value && rechargeNoQuery.value) {
       void redirectToWalletRecharge()
       return
@@ -1294,17 +1496,6 @@ export function usePayment() {
       if (shouldRedirect(status)) {
         redirectToOrderDetail()
       }
-    }
-  )
-
-  watch(
-    () => [isGuest.value, orderNoQuery.value],
-    async ([, orderNo], [, previousOrderNo]) => {
-      if (!previousOrderNo || orderNo === previousOrderNo) return
-      resetPaymentRouteState()
-      if (!orderNo) return
-      await loadOrder()
-      void loadWallet()
     }
   )
 
@@ -1353,6 +1544,8 @@ export function usePayment() {
   })
 
   onUnmounted(() => {
+    xrDisposed = true
+    document.removeEventListener('visibilitychange', syncVisibleDeadline)
     stopPolling()
     stopCountdown()
     if (redirectTimer.value) {
@@ -1428,6 +1621,13 @@ export function usePayment() {
     resultChannelName,
     interactionLabel,
     paymentResultTitle,
+    isXRPayAlipay,
+    alipayCheckAmount,
+    alipayLocked,
+    alipayCheckVersion,
+    confirmAlipayAmount,
+    xrpayReview, xrpayReviewVersion, confirmXRPayReview, dismissXRPayReview,
+    xrAction, xrState, xrError: error, xrQueueView, xrTimeLeft, canRenew, clearXRState,
     paymentGuideTitle,
     paymentGuideTip,
     showPayLink,

@@ -7,7 +7,6 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
-import { Textarea } from '@/components/ui/textarea'
 import { notifyError, notifySuccess } from '@/utils/notify'
 
 const { t } = useI18n()
@@ -23,9 +22,6 @@ const defaultRateLimit = (guest: boolean) => ({
 
 const form = reactive({
   enabled: false,
-  common: {
-    ip_blacklist_text: '',
-  },
   guest: {
     enabled: true,
     max_pending_orders_per_ip: 2,
@@ -75,11 +71,9 @@ const applyRecommendedGuestPolicy = () => {
 }
 
 const loadNestedConfig = (data: Record<string, unknown>) => {
-  const common = data.common as Record<string, unknown> | undefined
   const guest = data.guest as Record<string, unknown> | undefined
   const member = data.member as Record<string, unknown> | undefined
   form.enabled = !!data.enabled
-  form.common.ip_blacklist_text = ((common?.ip_blacklist as string[] | undefined) || []).join('\n')
 
   form.guest.enabled = guest?.enabled != null ? !!guest.enabled : true
   form.guest.max_pending_orders_per_ip = numberValue(guest?.max_pending_orders_per_ip, 2)
@@ -97,7 +91,7 @@ const loadNestedConfig = (data: Record<string, unknown>) => {
 
 const loadFlatConfig = (data: Record<string, unknown>) => {
   form.enabled = !!data.enabled
-  form.common.ip_blacklist_text = ((data.ip_blacklist as string[] | undefined) || []).join('\n')
+
   form.guest.enabled = true
   form.guest.max_pending_orders_per_ip = numberValue(data.max_pending_orders_per_ip, 5)
   form.guest.max_quantity_per_product_per_order = 0
@@ -127,11 +121,6 @@ const loadConfig = async () => {
   }
 }
 
-const normalizeLines = (value: string) => Array.from(new Set(value
-  .split('\n')
-  .map((line: string) => line.trim())
-  .filter((line: string) => line.length > 0)))
-
 const save = async () => {
   submitting.value = true
   try {
@@ -140,9 +129,6 @@ const save = async () => {
       value: {
         version: 2,
         enabled: form.enabled,
-        common: {
-          ip_blacklist: normalizeLines(form.common.ip_blacklist_text),
-        },
         guest: {
           enabled: form.guest.enabled,
           max_pending_orders_per_ip: Number(form.guest.max_pending_orders_per_ip),
@@ -317,12 +303,5 @@ onMounted(loadConfig)
       </div>
     </section>
 
-    <section v-show="form.enabled" class="rounded-xl border bg-card p-5">
-      <div class="mb-4">
-        <h3 class="text-sm font-semibold">{{ t('admin.settings.orderRiskControl.ipBlacklist.title') }}</h3>
-        <p class="mt-1 text-xs leading-5 text-muted-foreground">{{ t('admin.settings.orderRiskControl.ipBlacklist.subtitle') }}</p>
-      </div>
-      <Textarea v-model="form.common.ip_blacklist_text" :placeholder="t('admin.settings.orderRiskControl.ipBlacklist.placeholder')" rows="6" class="font-mono text-sm" />
-    </section>
   </div>
 </template>

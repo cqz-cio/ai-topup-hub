@@ -23,11 +23,21 @@ func New() Client { return Client{} }
 
 type verifyResponse struct {
 	Success    bool     `json:"success"`
+	Hostname   string   `json:"hostname"`
+	Action     string   `json:"action"`
 	ErrorCodes []string `json:"error-codes"`
 }
 
 // Verify 校验令牌。
 func (Client) Verify(cfg settingssecurity.CaptchaTurnstileSetting, token, clientIP string) error {
+	return verify(cfg, token, clientIP, false)
+}
+
+func (Client) VerifyRecovery(cfg settingssecurity.CaptchaTurnstileSetting, token, clientIP string) error {
+	return verify(cfg, token, clientIP, true)
+}
+
+func verify(cfg settingssecurity.CaptchaTurnstileSetting, token, clientIP string, recovery bool) error {
 	secret := strings.TrimSpace(cfg.SecretKey)
 	verifyURL := strings.TrimSpace(cfg.VerifyURL)
 	if secret == "" || verifyURL == "" {
@@ -54,11 +64,14 @@ func (Client) Verify(cfg settingssecurity.CaptchaTurnstileSetting, token, client
 		return fmt.Errorf("%w: %v", contract.ErrVerifyFailed, err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return contract.ErrVerifyFailed
+	}
 	var result verifyResponse
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		return fmt.Errorf("%w: %v", contract.ErrVerifyFailed, err)
 	}
-	if !result.Success {
+	if !result.Success || (recovery && (result.Hostname != "www.qzweb.cloud" || result.Action != "password_recovery")) {
 		return contract.ErrInvalid
 	}
 	return nil

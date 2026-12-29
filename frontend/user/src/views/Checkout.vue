@@ -120,9 +120,11 @@
               </Button>
             </div>
 
+            <CheckoutGuestContactHint v-if="checkoutMode === 'guest'" />
             <div v-if="checkoutMode === 'guest'" class="grid grid-cols-1 gap-4 md:grid-cols-2">
               <label class="commerce-form-label">{{ t('shopUi.guestEmail') }}<Input
                 v-model="guestEmail"
+                v-bind="guestFieldAttrs('email')"
                 type="email"
                 autocomplete="email"
                 class="h-11"
@@ -130,12 +132,17 @@
               /></label>
               <label class="commerce-form-label">{{ t('shopUi.guestPassword') }}<Input
                 v-model="guestPassword"
+                v-bind="guestFieldAttrs('password')"
                 type="password"
                 autocomplete="new-password"
                 class="h-11"
                 :placeholder="t('checkout.guestPasswordPlaceholder')"
               /></label>
             </div>
+
+            <p v-if="guestFieldIssue" id="checkout-guest-error" class="text-xs text-destructive">
+              {{ guestFieldIssue.message }}
+            </p>
 
             <div v-if="checkoutMode === 'guest' && guestCaptchaEnabled" class="space-y-2">
               <p class="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">{{ t('auth.common.captchaLabel') }}</p>
@@ -161,9 +168,6 @@
                 <li>{{ t('checkout.guestInstructions.password') }}</li>
               </ul>
             </div>
-            <p v-if="checkoutMode === 'guest' && guestEmail && !guestEmailValid" class="text-xs text-destructive">
-              {{ t('error.email_invalid') }}
-            </p>
           </div>
         </div>
 
@@ -224,13 +228,6 @@
           <div v-if="previewLoading || couponRefreshing" class="mb-3 text-xs text-muted-foreground">
             {{ previewStatusText }}
           </div>
-          <Alert
-            v-if="checkoutAlert"
-            :variant="pageAlertVariant(checkoutAlert.level)"
-            :class="['mb-4', pageAlertToneClass(checkoutAlert.level)]"
-          >
-            <AlertDescription>{{ checkoutAlert.message }}</AlertDescription>
-          </Alert>
 
           <!-- Payment Channel Selection -->
           <div class="mb-4 border-t pt-4">
@@ -277,7 +274,7 @@
                 >
                   <template v-if="channel.fee_policy === 'customer_surcharge'" #fees>
                     <span class="block">{{ t('payment.feeLabel') }}：{{ formatChannelFeeRate(channel) }}</span>
-                    <span class="block">{{ t('payment.fixedFeeLabel') }}：{{ formatChannelFixedFee(channel) }}</span>
+                    <span v-if="channel.provider_type !== 'epay' || channel.channel_type !== 'alipay' || Number(channel.fixed_fee) > 0" class="block">{{ t('payment.fixedFeeLabel') }}：{{ formatChannelFixedFee(channel) }}</span>
                   </template>
                 </PaymentChannelOption>
               </div>
@@ -297,10 +294,19 @@
             :updating="previewLoading || couponRefreshing || walletLoading"
           />
 
+          <Alert
+            v-if="checkoutAlert"
+            id="checkout-submit-notice"
+            :variant="pageAlertVariant(checkoutAlert.level)"
+            :class="['mb-4', pageAlertToneClass(checkoutAlert.level)]"
+          >
+            <AlertDescription>{{ checkoutAlert.message }}</AlertDescription>
+          </Alert>
           <Button
             size="lg"
             class="w-full font-semibold"
-            :disabled="!canSubmit"
+            :disabled="submitDisabled"
+            :aria-describedby="checkoutAlert ? 'checkout-submit-notice' : undefined"
             @click="handleSubmit"
           >
             {{ submitting ? t('checkout.submitting') : t('checkout.submitButton') }}
@@ -308,11 +314,14 @@
         </div>
       </div>
     </div>
+    <CheckoutSafetyNotice v-if="safetyOpen" @dismiss="safetyOpen = false" @confirm="confirmSafety" />
   </div>
 </template>
 
 <script setup lang="ts">
+import CheckoutSafetyNotice from '../components/checkout/CheckoutSafetyNotice.vue'
 import CheckoutPaymentSummary from '../components/checkout/CheckoutPaymentSummary.vue'
+import CheckoutGuestContactHint from '../components/checkout/CheckoutGuestContactHint.vue'
 import CommerceHeading from '../components/commerce/CommerceHeading.vue'
 import { useI18n } from 'vue-i18n'
 import { pageAlertVariant, pageAlertToneClass } from '../utils/alerts'
@@ -337,7 +346,7 @@ const {
   checkoutItemCurrency, checkoutItemPriceParts, checkoutItemOriginalPriceParts, checkoutItemHasPriceDiscount,
   manualFormProducts, manualFormData, submitAttempted, getManualFieldLabel, getManualFieldPlaceholder, manualFieldError,
   couponCode, isResellerTenant,
-  checkoutMode, guestEmail, guestPassword, guestEmailValid,
+  checkoutMode, guestEmail, guestPassword, guestFieldIssue, guestFieldAttrs,
   guestCaptchaEnabled, captchaProvider, guestCaptchaPayload, guestTurnstileToken, guestTurnstileSiteKey,
   guestImageCaptchaRef, guestTurnstileRef, handleGuestCaptchaConfigStale,
   previewCurrency, previewOriginal, previewCoupon, previewPromotion, previewWholesale, previewMemberDiscount, previewTotal,
@@ -347,7 +356,7 @@ const {
   expectedFeeCents, expectedWalletPaidCents, selectedPaymentChannel,
   requiresOnlineChannel, paymentChannels, selectedChannelId, isChannelDisabledForAmount, channelAmountLimitHint,
   handleSelectChannel, formatChannelFeeRate, formatChannelFixedFee,
-  submitting, canSubmit, handleSubmit,
+  submitting, submitDisabled, handleSubmit, safetyOpen, confirmSafety,
 } = useCheckout()
 
 // 这两个引用仅通过模板字符串 ref 绑定（刷新/重置逻辑在 composable 内），

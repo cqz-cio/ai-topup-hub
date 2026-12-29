@@ -132,6 +132,8 @@ cors:
   max_age: 600
 
 security:
+  # Required before startup. Supply an independent, base64-encoded random 32-byte secret via SECURITY_VERIFICATION_HMAC_KEY.
+  verification_hmac_key: ""
   # 应用层防刷；<= 0 回退默认值。生产多实例必须共享 Redis。
   abuse_protection:
     public_per_minute: 240 # 商城所有接口按 IP 共享，回调/后台上传独立

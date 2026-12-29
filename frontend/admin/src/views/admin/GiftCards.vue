@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useAdminAuthStore } from '@/stores/auth'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
@@ -23,6 +24,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { formatDate } from '@/utils/format'
 import { confirmAction } from '@/utils/confirm'
 
+const auth = useAdminAuthStore()
 interface RedeemedUser {
   id?: number
   display_name?: string
@@ -188,7 +190,9 @@ const onRowSelectChange = (rawID: number | string, v: boolean | 'indeterminate')
   toggleArrayMember(selectedCardIDs, Math.floor(id), v)
 }
 
+let listSequence = 0
 const fetchGiftCards = async (page = 1, options: ListFetchOptions = {}) => {
+  const request = ++listSequence
   if (!options.preserveRows) loading.value = true
   clearBatchMessages()
   try {
@@ -205,16 +209,20 @@ const fetchGiftCards = async (page = 1, options: ListFetchOptions = {}) => {
       params.redeemed_user_id = Math.floor(redeemedUserID)
     }
     const response = await adminAPI.getGiftCards(params)
+    if (request !== listSequence) return false
     cards.value = (response.data.data as GiftCardWithRelations[]) || []
     pagination.value = response.data.pagination || pagination.value
     selectedCardIDs.value = []
+    return true
   } catch {
+    if (request !== listSequence) return false
     if (!options.preserveRows) {
       cards.value = []
       selectedCardIDs.value = []
     }
+    return false
   } finally {
-    if (!options.preserveRows) loading.value = false
+    if (request === listSequence) loading.value = false
   }
 }
 
@@ -450,7 +458,7 @@ onMounted(() => {
   <div class="space-y-6">
     <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <h1 class="text-2xl font-semibold">{{ t('admin.giftCards.title') }}</h1>
-      <Button size="sm" class="w-full gap-2 sm:w-auto" @click="openGenerateModal">
+      <Button size="sm" class="w-full gap-2 sm:w-auto" :disabled="!auth.hasPermission('POST:/admin/gift-cards/generate')" @click="openGenerateModal">
         <svg class="h-4 w-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
         </svg>
@@ -505,13 +513,13 @@ onMounted(() => {
               <SelectItem value="disabled">{{ t('admin.giftCards.status.disabled') }}</SelectItem>
             </SelectContent>
           </Select>
-          <Button size="sm" variant="outline" class="w-full sm:w-auto" :disabled="batchActionLoading" @click="applyBatchStatus">
+          <Button size="sm" variant="outline" class="w-full sm:w-auto" :disabled="!auth.hasPermission('PATCH:/admin/gift-cards/batch-status') || batchActionLoading" @click="applyBatchStatus">
             {{ t('admin.giftCards.batch.applyStatus') }}
           </Button>
-          <Button size="sm" variant="outline" class="w-full sm:w-auto" :disabled="batchActionLoading" @click="exportSelected('txt')">
+          <Button size="sm" variant="outline" class="w-full sm:w-auto" :disabled="!auth.hasPermission('POST:/admin/gift-cards/export') || batchActionLoading" @click="exportSelected('txt')">
             {{ t('admin.giftCards.batch.exportTxt') }}
           </Button>
-          <Button size="sm" variant="outline" class="w-full sm:w-auto" :disabled="batchActionLoading" @click="exportSelected('csv')">
+          <Button size="sm" variant="outline" class="w-full sm:w-auto" :disabled="!auth.hasPermission('POST:/admin/gift-cards/export') || batchActionLoading" @click="exportSelected('csv')">
             {{ t('admin.giftCards.batch.exportCsv') }}
           </Button>
         </div>
@@ -576,11 +584,11 @@ onMounted(() => {
             <TableCell class="min-w-[80px] px-4 py-3 text-xs text-muted-foreground">{{ formatDate(card.created_at) || '-' }}</TableCell>
             <TableCell class="min-w-[80px] px-4 py-3 text-right">
               <div class="flex flex-wrap items-center justify-end gap-2">
-                <Button size="sm" variant="outline" @click="openEditModal(card)">{{ t('admin.giftCards.actions.edit') }}</Button>
+                <Button size="sm" variant="outline" :disabled="!auth.hasPermission('PUT:/admin/gift-cards/:id')" @click="openEditModal(card)">{{ t('admin.giftCards.actions.edit') }}</Button>
                 <Button
                   size="sm"
                   variant="destructive"
-                  :disabled="String(card.status || '').toLowerCase() === 'redeemed'"
+                  :disabled="!auth.hasPermission('DELETE:/admin/gift-cards/:id') || String(card.status || '').toLowerCase() === 'redeemed'"
                   @click="handleDelete(card)"
                 >
                   {{ t('admin.giftCards.actions.delete') }}

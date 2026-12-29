@@ -14,6 +14,7 @@ const (
 
 // ProductSKU 商品 SKU 表（v1：价格+库存维度）
 type ProductSKU struct {
+	money.SupplierCost
 	ID                 uint         `gorm:"primarykey" json:"id"`                                                                       // 主键
 	ProductID          uint         `gorm:"not null;index;uniqueIndex:idx_product_sku_code" json:"product_id"`                          // 商品ID
 	SKUCode            string       `gorm:"column:sku_code;type:varchar(64);not null;uniqueIndex:idx_product_sku_code" json:"sku_code"` // SKU编码（同商品内唯一）

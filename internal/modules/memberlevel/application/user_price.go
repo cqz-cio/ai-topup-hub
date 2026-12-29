@@ -18,8 +18,33 @@ func (s *Service) GetUserPrices(userID uint) ([]memberleveldomain.UserPrice, err
 
 // ReplaceUserPrices saves the entire customer's price list in one transaction.
 func (s *Service) ReplaceUserPrices(userID uint, prices []memberleveldomain.UserPrice) error {
+	return s.UpdateUserPricing(userID, memberlevelcontract.UserPricingUpdate{Prices: &prices})
+}
+
+func (s *Service) GetUserAlipayFeeRate(userID uint) (*int, error) {
+	user, err := s.userRepo.GetByID(userID)
+	if err != nil {
+		return nil, err
+	}
+	if user == nil {
+		return nil, memberlevelcontract.ErrUserNotFound
+	}
+	return user.AlipayFeeRateBP, nil
+}
+
+func (s *Service) UpdateUserPricing(userID uint, update memberlevelcontract.UserPricingUpdate) error {
 	if s.userPriceRepo == nil {
 		return errors.New("user pricing repository unavailable")
+	}
+	if update.Prices == nil && update.AlipayFeeRateBP == nil {
+		return memberlevelcontract.ErrPriceInvalid
+	}
+	if bp := update.AlipayFeeRateBP; bp != nil && (*bp < 0 || *bp > 10000) {
+		return memberlevelcontract.ErrPriceInvalid
+	}
+	var prices []memberleveldomain.UserPrice
+	if update.Prices != nil {
+		prices = *update.Prices
 	}
 	if userID == 0 || len(prices) > 5000 {
 		return memberlevelcontract.ErrPriceInvalid
@@ -35,7 +60,7 @@ func (s *Service) ReplaceUserPrices(userID uint, prices []memberleveldomain.User
 		}
 		seen[key] = true
 	}
-	return s.userPriceRepo.ReplaceByUser(userID, prices)
+	return s.userPriceRepo.UpdatePricing(userID, update)
 }
 
 // ResolveUserPrice is independent of member level, promotion and quantity pricing.

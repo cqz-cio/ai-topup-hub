@@ -82,6 +82,9 @@ func BuiltinRoleSeeds() []RoleSeed {
 				{Object: "/admin/card-secrets/paiplus/check", Action: "POST"},
 				{Object: "/admin/card-secrets/paiplus/revoke", Action: "POST"},
 				{Object: "/admin/card-secrets/paiplus/manual-status", Action: "POST"},
+				{Object: "/admin/card-secrets/paiplus/stock-targets", Action: "GET"},
+				{Object: "/admin/card-secrets/paiplus/stock-check", Action: "POST"},
+				{Object: "/admin/card-secrets/paiplus/stock-import", Action: "POST"},
 				{Object: "/admin/gift-cards", Action: "*"},
 				{Object: "/admin/gift-cards/:id", Action: "*"},
 				{Object: "/admin/gift-cards/generate", Action: "POST"},
@@ -123,6 +126,7 @@ func BuiltinRoleSeeds() []RoleSeed {
 				{Object: "/admin/order-refunds", Action: "GET"},
 				{Object: "/admin/order-refunds/:id", Action: "GET"},
 				{Object: "/admin/fulfillments", Action: "POST"},
+				{Object: "/admin/orders/:id/mark-delivered", Action: "POST"},
 				{Object: "/admin/users", Action: "GET"},
 				{Object: "/admin/users/:id", Action: "GET"},
 				{Object: "/admin/users/:id", Action: "PUT"},
@@ -251,6 +255,9 @@ func BuiltinRoleSeeds() []RoleSeed {
 			Role:     "system_admin",
 			Inherits: []string{"readonly_auditor"},
 			Policies: []Policy{
+				{Object: "/admin/ip-bans", Action: "GET"},
+				{Object: "/admin/ip-bans", Action: "POST"},
+				{Object: "/admin/ip-bans/:id/revoke", Action: "POST"},
 				// 系统设置
 				{Object: "/admin/settings", Action: "*"},
 				{Object: "/admin/settings/smtp", Action: "*"},

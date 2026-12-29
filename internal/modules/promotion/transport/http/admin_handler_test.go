@@ -7,6 +7,23 @@ import (
 	"github.com/shopspring/decimal"
 )
 
+func TestMarginRequestPrecision(t *testing.T) {
+	for _, tc := range []struct {
+		kind       string
+		value, min float64
+		valid      bool
+	}{
+		{"margin_rate", 5, 0, true}, {"margin_rate", 7.25, 0, true}, {"margin_fixed", 500.01, 0, true},
+		{"margin_rate", 10, 0, false}, {"margin_rate", 0, 0, false}, {"margin_rate", 1.001, 0, false},
+		{"margin_fixed", 500.001, 0, false}, {"margin_fixed", -20, 0, false}, {"margin_fixed", 1, 5, false},
+	} {
+		input, err := buildCreatePromotionInputFromRequest(CreatePromotionRequest{Type: tc.kind, Value: tc.value, MinAmount: tc.min})
+		if (err == nil) != tc.valid || (tc.valid && !input.Value.Decimal.Equal(decimal.NewFromFloat(tc.value))) {
+			t.Errorf("%+v: %#v %v", tc, input, err)
+		}
+	}
+}
+
 func TestBuildCreatePromotionInputFromRequestMapsFieldsAndParsesTimes(t *testing.T) {
 	isActive := false
 	req := CreatePromotionRequest{

@@ -45,7 +45,9 @@ const normalizeFilterValue = (value: string) => (value === '__all__' ? '' : valu
 const userDetailLink = (userId: number) => adminUrl(`/users/${userId}`)
 const resolveAffiliateUserID = (item: AdminAffiliateWithdraw) => Number(item?.affiliate_profile?.user_id || item?.affiliate_profile?.user?.id || 0)
 
+let listSequence = 0
 const fetchRows = async (page = 1, options: ListFetchOptions = {}) => {
+  const request = ++listSequence
   if (!options.preserveRows) loading.value = true
   try {
     const response = await adminAPI.getAffiliateWithdraws({
@@ -55,12 +57,16 @@ const fetchRows = async (page = 1, options: ListFetchOptions = {}) => {
       affiliate_profile_id: filters.affiliateProfileId || undefined,
       status: normalizeFilterValue(filters.status) || undefined,
     })
+    if (request !== listSequence) return false
     rows.value = response.data.data || []
     pagination.value = response.data.pagination || pagination.value
+    return true
   } catch {
+    if (request !== listSequence) return false
     if (!options.preserveRows) rows.value = []
+    return false
   } finally {
-    if (!options.preserveRows) loading.value = false
+    if (request === listSequence) loading.value = false
   }
 }
 

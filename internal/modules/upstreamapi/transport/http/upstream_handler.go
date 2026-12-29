@@ -64,9 +64,11 @@ type CreateOrderInput struct {
 }
 
 type CreatePaymentInput struct {
-	OrderID    uint
-	UseBalance bool
-	ClientIP   string
+	UserID       uint
+	CredentialID uint
+	OrderID      uint
+	UseBalance   bool
+	ClientIP     string
 }
 
 type CreatePaymentResult struct {

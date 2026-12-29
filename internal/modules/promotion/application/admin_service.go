@@ -1,10 +1,13 @@
 package application
 
 import (
+	"errors"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/dujiao-next/internal/constants"
+	productdomain "github.com/dujiao-next/internal/modules/catalog/product/domain"
 	promotioncontract "github.com/dujiao-next/internal/modules/promotion/contract"
 	promotiondomain "github.com/dujiao-next/internal/modules/promotion/domain"
 	"github.com/dujiao-next/internal/shared/money"
@@ -14,7 +17,78 @@ import (
 
 // AdminService 活动价管理服务。
 type AdminService struct {
-	repo promotioncontract.Repository
+	repo     promotioncontract.Repository
+	products interface {
+		GetByID(string) (*productdomain.Product, error)
+	}
+	fees     func() ([]promotiondomain.MerchantFee, error)
+	regulars func(uint, []uint) (map[uint][]decimal.Decimal, error)
+}
+
+func (s *AdminService) WithMarginPricing(products interface {
+	GetByID(string) (*productdomain.Product, error)
+}, fees func() ([]promotiondomain.MerchantFee, error), regulars func(uint, []uint) (map[uint][]decimal.Decimal, error)) *AdminService {
+	s.regulars = regulars
+	s.products, s.fees = products, fees
+	return s
+}
+
+func (s *AdminService) validateMargin(p *promotiondomain.Promotion) error {
+	if !promotiondomain.IsMarginType(p.Type) {
+		return nil
+	}
+	if !promotiondomain.ValidMarginValue(p.Type, p.Value.Decimal) || !p.MinAmount.Decimal.IsZero() {
+		return promotioncontract.ErrInvalid
+	}
+	if !p.IsActive {
+		return nil
+	}
+	now := time.Now()
+	if p.StartsAt == nil {
+		p.StartsAt = &now
+	}
+	if p.EndsAt == nil || !p.EndsAt.After(*p.StartsAt) || !p.EndsAt.After(now) || s.products == nil || s.fees == nil || s.regulars == nil {
+		return promotioncontract.ErrInvalid
+	}
+	product, err := s.products.GetByID(strconv.FormatUint(uint64(p.ScopeRefID), 10))
+	if err != nil {
+		return err
+	}
+	if product == nil || len(product.SKUs) == 0 {
+		return promotioncontract.ErrInvalid
+	}
+	p.MerchantFees, err = s.fees()
+	if err != nil {
+		return err
+	}
+	ids := make([]uint, 0, len(product.SKUs))
+	for _, sku := range product.SKUs {
+		if sku.IsActive {
+			ids = append(ids, sku.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return promotioncontract.ErrInvalid
+	}
+	rates, err := s.regulars(product.ID, ids)
+	if err != nil {
+		return err
+	}
+	for i := range product.SKUs {
+		sku := &product.SKUs[i]
+		if !sku.IsActive {
+			continue
+		}
+		for _, regular := range rates[sku.ID] {
+			if _, err := QuoteMargin(p, product, sku, regular); err != nil {
+				return err
+			}
+		}
+		if _, err := QuoteMargin(p, product, sku, sku.PriceAmount.Decimal); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // NewAdminService 创建活动价管理服务。
@@ -56,7 +130,7 @@ func (s *AdminService) Create(input CreatePromotionInput) (*promotiondomain.Prom
 		return nil, promotioncontract.ErrInvalid
 	}
 	promotionType := strings.ToLower(strings.TrimSpace(input.Type))
-	if promotionType != constants.PromotionTypeFixed && promotionType != constants.PromotionTypePercent && promotionType != constants.PromotionTypeSpecialPrice {
+	if promotionType != constants.PromotionTypeFixed && promotionType != constants.PromotionTypePercent && promotionType != constants.PromotionTypeSpecialPrice && !promotiondomain.IsMarginType(promotionType) {
 		return nil, promotioncontract.ErrInvalid
 	}
 	if input.Value.Decimal.LessThanOrEqual(decimal.Zero) {
@@ -86,6 +160,9 @@ func (s *AdminService) Create(input CreatePromotionInput) (*promotiondomain.Prom
 		IsActive:   isActive,
 	}
 
+	if err := s.validateMargin(promotion); err != nil {
+		return nil, err
+	}
 	if err := s.repo.Create(promotion); err != nil {
 		return nil, err
 	}
@@ -112,7 +189,7 @@ func (s *AdminService) Update(id uint, input UpdatePromotionInput) (*promotiondo
 		return nil, promotioncontract.ErrInvalid
 	}
 	promotionType := strings.ToLower(strings.TrimSpace(input.Type))
-	if promotionType != constants.PromotionTypeFixed && promotionType != constants.PromotionTypePercent && promotionType != constants.PromotionTypeSpecialPrice {
+	if promotionType != constants.PromotionTypeFixed && promotionType != constants.PromotionTypePercent && promotionType != constants.PromotionTypeSpecialPrice && !promotiondomain.IsMarginType(promotionType) {
 		return nil, promotioncontract.ErrInvalid
 	}
 	if input.Value.Decimal.LessThanOrEqual(decimal.Zero) {
@@ -125,6 +202,10 @@ func (s *AdminService) Update(id uint, input UpdatePromotionInput) (*promotiondo
 		return nil, promotioncontract.ErrInvalid
 	}
 
+	if promotiondomain.IsMarginType(existing.Type) != promotiondomain.IsMarginType(promotionType) ||
+		(promotiondomain.IsMarginType(existing.Type) && input.ScopeRefID != existing.ScopeRefID) {
+		return nil, promotioncontract.ErrInvalid
+	}
 	isActive := existing.IsActive
 	if input.IsActive != nil {
 		isActive = *input.IsActive
@@ -140,7 +221,13 @@ func (s *AdminService) Update(id uint, input UpdatePromotionInput) (*promotiondo
 	existing.EndsAt = input.EndsAt
 	existing.IsActive = isActive
 
+	if err := s.validateMargin(existing); err != nil {
+		return nil, err
+	}
 	if err := s.repo.Update(existing); err != nil {
+		if errors.Is(err, promotioncontract.ErrOverlap) {
+			return nil, err
+		}
 		return nil, promotioncontract.ErrUpdateFailed
 	}
 	return existing, nil

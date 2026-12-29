@@ -44,7 +44,7 @@ func New(c *container.Container) Handlers {
 			orderPreviewAdapter{orders: c.OrderService},
 		),
 		Create: ordertransport.NewCreateHandler(
-			orderCreateAdapter{orders: c.OrderService},
+			orderCreateAdapter{orders: c.OrderService, payments: c.PaymentService},
 			orderUserPaymentChannelAdapter{payments: c.PaymentService},
 			orderGuestCreateCaptchaAdapter{captcha: c.CaptchaService},
 			orderPaymentCreatorAdapter{payments: c.PaymentService},

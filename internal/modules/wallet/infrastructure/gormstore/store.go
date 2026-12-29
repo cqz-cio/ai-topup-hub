@@ -2,6 +2,7 @@ package gormstore
 
 import (
 	"errors"
+	spendstore "github.com/dujiao-next/internal/modules/wallet/spendauth/infrastructure/gormstore"
 	"strings"
 
 	walletcontract "github.com/dujiao-next/internal/modules/wallet/contract"
@@ -344,4 +345,8 @@ func (s *Store) GetRechargeOrdersByPaymentIDs(paymentIDs []uint) ([]walletdomain
 		return nil, err
 	}
 	return orders, nil
+}
+
+func (s *Store) AuthorizeOrderSpend(scope walletcontract.SpendScope, key string) error {
+	return spendstore.Authorize(s.db, scope, key)
 }

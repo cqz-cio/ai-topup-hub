@@ -43,7 +43,9 @@ const filters = reactive({
 
 const normalizeFilterValue = (value: string) => (value === '__all__' ? '' : value)
 
+let listSequence = 0
 const fetchRecharges = async (page = 1, options: ListFetchOptions = {}) => {
+  const request = ++listSequence
   if (!options.preserveRows) loading.value = true
   try {
     const response = await adminAPI.getWalletRecharges({
@@ -61,12 +63,16 @@ const fetchRecharges = async (page = 1, options: ListFetchOptions = {}) => {
       paid_from: toRFC3339(filters.paidFrom),
       paid_to: toRFC3339(filters.paidTo),
     })
+    if (request !== listSequence) return false
     recharges.value = response.data.data || []
     pagination.value = response.data.pagination || pagination.value
+    return true
   } catch (error) {
+    if (request !== listSequence) return false
     if (!options.preserveRows) recharges.value = []
+    return false
   } finally {
-    if (!options.preserveRows) loading.value = false
+    if (request === listSequence) loading.value = false
   }
 }
 

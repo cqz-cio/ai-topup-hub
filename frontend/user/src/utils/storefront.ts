@@ -1,8 +1,11 @@
+import type { DisplayWindow, TimedOffer } from './timedOffer.ts'
 import { stocked, storefrontPrice, type StorefrontPricing } from './storefrontPricing.ts'
 
 export { storefrontPrice }
 
 export interface StorefrontProduct extends StorefrontPricing {
+  new_arrival?: DisplayWindow
+  timed_offer?: TimedOffer
   id: number
   slug: string
   slug_aliases?: string[]

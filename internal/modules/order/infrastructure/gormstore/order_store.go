@@ -1,11 +1,13 @@
 package gormstore
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/mail"
 	"sort"
 	"strings"
 	"time"
@@ -16,7 +18,7 @@ import (
 	orderdomain "github.com/dujiao-next/internal/modules/order/domain"
 	orderriskdomain "github.com/dujiao-next/internal/modules/orderrisk/domain"
 	"github.com/dujiao-next/internal/persistence/gormutil"
-
+	"github.com/dujiao-next/internal/telegramidentity"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -867,4 +869,225 @@ func (r *Store) GetByIDForUpdateWithChildren(id uint) (*orderdomain.Order, error
 		return nil, err
 	}
 	return &order, nil
+}
+
+// SQLite serializes writes. A committed fulfillment id, unlike delivered_at
+// (which operators can backdate), gives us an exact cutover and restart cursor.
+type deliveryMailCursor struct {
+	ID     uint `gorm:"primaryKey;autoIncrement:false"`
+	LastID uint
+}
+
+type deliveryMail struct {
+	OrderID   uint `gorm:"primaryKey;autoIncrement:false"`
+	UserID    uint
+	Mailbox   string
+	State     string `gorm:"index:idx_delivery_due,priority:1"`
+	Due       int64  `gorm:"index:idx_delivery_due,priority:2"`
+	Attempts  int
+	SentAt    *time.Time
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// Initialize before opening HTTP or queue consumers. No historical inserts,
+// database triggers or changes to the payment/fulfillment transactions.
+func (s *Store) PrepareDeliveryMail() (uint, error) {
+	if s.db.Dialector.Name() != "sqlite" {
+		return 0, errors.New("delivery mail requires an ordered SQLite source")
+	}
+	var cursor deliveryMailCursor
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.AutoMigrate(&deliveryMailCursor{}, &deliveryMail{}); err != nil {
+			return err
+		}
+		if err := tx.Exec(`INSERT INTO delivery_mail_cursors (id,last_id)
+    SELECT 1,COALESCE(MAX(id),0) FROM fulfillments WHERE 1=1
+    ON CONFLICT(id) DO NOTHING`).Error; err != nil {
+			return err
+		}
+		return tx.First(&cursor, 1).Error
+	})
+	return cursor.LastID, err
+}
+
+func deliveryAddress(email string) string {
+	email = strings.TrimSpace(email)
+	a, err := mail.ParseAddress(email)
+	if err != nil || a.Address != email || strings.ContainsAny(email, "\r\n") || telegramidentity.IsPlaceholderEmail(email) {
+		return ""
+	}
+	return email
+}
+func mailboxKey(email string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(email))) }
+
+// Advance past guests, too. A root order is queued once, even when separate
+// suppliers deliver multiple children in the same batch or across restarts.
+func (s *Store) discoverDeliveryMail(db *gorm.DB, now time.Time) error {
+	var c deliveryMailCursor
+	if err := db.First(&c, 1).Error; err != nil {
+		return err
+	}
+	var events []struct {
+		ID, OrderID, UserID uint
+		Email               string
+	}
+	err := db.Raw(`SELECT f.id, coalesce(p.id,0) order_id,coalesce(p.user_id,0) user_id,
+    coalesce(u.email,'') email FROM fulfillments f
+    LEFT JOIN orders o ON o.id=f.order_id AND o.deleted_at IS NULL AND o.reseller_id IS NULL
+    LEFT JOIN orders p ON p.id=coalesce(o.parent_id,o.id) AND p.user_id=o.user_id
+       AND p.parent_id IS NULL AND p.reseller_id IS NULL AND p.deleted_at IS NULL
+    LEFT JOIN users u ON p.user_id=u.id AND u.deleted_at IS NULL AND u.status='active'
+       AND u.email_verified_at IS NOT NULL AND f.status='delivered' AND f.deleted_at IS NULL
+    WHERE f.id>? ORDER BY f.id LIMIT 100`, c.LastID).Scan(&events).Error
+	if err != nil || len(events) == 0 {
+		return err
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
+		next := events[len(events)-1].ID
+		r := tx.Model(&deliveryMailCursor{}).Where("id=1 AND last_id=?", c.LastID).Update("last_id", next)
+		if r.Error != nil || r.RowsAffected == 0 {
+			return r.Error
+		}
+		for _, e := range events {
+			address := deliveryAddress(e.Email)
+			if e.OrderID == 0 || e.UserID == 0 || address == "" {
+				continue
+			}
+			row := deliveryMail{OrderID: e.OrderID, UserID: e.UserID, Mailbox: mailboxKey(address), State: "pending", Due: now.Unix()}
+			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&row).Error; err != nil {
+				return err
+			}
+			// Wake an incomplete order when a later item arrives. Never revive sent or failed mail.
+			if err := tx.Model(&deliveryMail{}).Where("order_id=? AND state='waiting'", e.OrderID).Updates(map[string]any{"state": "pending", "due": now.Unix()}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func checkDelivery(o *orderdomain.Order, uid uint) string {
+	if o == nil || o.UserID != uid || uid == 0 || o.ResellerID != nil || o.DeletedAt != nil || o.PaidAt == nil || o.RefundedAmount.IsPositive() {
+		return "skipped"
+	}
+	switch o.Status {
+	case constants.OrderStatusDelivered, constants.OrderStatusCompleted:
+	case constants.OrderStatusPaid, constants.OrderStatusFulfilling, constants.OrderStatusPartiallyDelivered:
+		return "waiting"
+	default:
+		return "skipped"
+	}
+	if len(o.Children) > 0 {
+		for i := range o.Children {
+			child := &o.Children[i]
+			if child.ParentID == nil || *child.ParentID != o.ID {
+				return "skipped"
+			}
+			if st := checkDelivery(child, uid); st != "" {
+				return st
+			}
+		}
+	} else {
+		f := o.Fulfillment
+		if len(o.Items) == 0 || f == nil || f.OrderID != o.ID || f.DeletedAt != nil || f.Status != constants.FulfillmentStatusDelivered || f.DeliveredAt == nil {
+			return "waiting"
+		}
+		for _, item := range o.Items {
+			if item.OrderID != o.ID || item.Quantity <= 0 {
+				return "skipped"
+			}
+		}
+	}
+	return ""
+}
+
+type DeliverySender func(string, *orderdomain.Order) (retry bool, err error)
+
+var deliveryRetry = [...]time.Duration{5 * time.Second, 30 * time.Second, 2 * time.Minute, 10 * time.Minute, 30 * time.Minute, 2 * time.Hour, 6 * time.Hour, 12 * time.Hour}
+
+// Claim immediately before sending; re-read the complete order and current
+// verified mailbox on every retry. Never keep the database open across SMTP.
+func (s *Store) FlushDeliveryMail(ctx context.Context, now time.Time, send DeliverySender) error {
+	db := s.db.WithContext(ctx)
+	if err := s.discoverDeliveryMail(db, now); err != nil {
+		return err
+	}
+	var batch []deliveryMail
+	if err := db.Where("state IN ? AND due<=?", []string{"pending", "waiting", "retry"}, now.Unix()).Order("due,order_id").Limit(20).Find(&batch).Error; err != nil {
+		return err
+	}
+	var failed bool
+	for _, job := range batch {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		var o *orderdomain.Order
+		var email, state string
+		err := db.Transaction(func(tx *gorm.DB) error {
+			var err error
+			o, err = s.bind(tx).GetByID(job.OrderID)
+			if err != nil {
+				return err
+			}
+			state = checkDelivery(o, job.UserID)
+			if state != "" {
+				return nil
+			}
+			if o.ParentID != nil {
+				state = "skipped"
+				return nil
+			}
+			if err = tx.Table("users").Select("email").Where("id=? AND status='active' AND email_verified_at IS NOT NULL AND deleted_at IS NULL", job.UserID).Scan(&email).Error; err != nil {
+				return err
+			}
+			email = deliveryAddress(email)
+			if email == "" || mailboxKey(email) != job.Mailbox {
+				state = "skipped"
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		match := func() *gorm.DB {
+			return db.Model(&deliveryMail{}).Where("order_id=? AND state=? AND due=? AND attempts=?", job.OrderID, job.State, job.Due, job.Attempts)
+		}
+		if state != "" {
+			if err := match().Updates(map[string]any{"state": state, "due": now.Add(time.Minute).Unix()}).Error; err != nil {
+				return err
+			}
+			continue
+		}
+		// Once DATA may have been accepted, an interrupted send must be reviewed
+		// instead of blindly resending a bearer code after a process restart.
+		claim := match().Updates(map[string]any{"state": "sending", "attempts": job.Attempts + 1})
+		if claim.Error != nil {
+			return claim.Error
+		}
+		if claim.RowsAffected == 0 {
+			continue
+		}
+		retry, sendErr := send(email, o)
+		update := map[string]any{"state": "sent", "sent_at": now}
+		if sendErr != nil {
+			failed = true
+			update = map[string]any{"state": "review"}
+			if retry && job.Attempts < len(deliveryRetry) {
+				update = map[string]any{"state": "retry", "due": now.Add(deliveryRetry[job.Attempts]).Unix()}
+			}
+		}
+		// Finish recording an accepted send even during graceful shutdown.
+		done := s.db.WithContext(context.WithoutCancel(ctx)).Model(&deliveryMail{}).Where("order_id=? AND state='sending' AND attempts=?", job.OrderID, job.Attempts+1).Updates(update)
+		if done.Error != nil {
+			return done.Error
+		}
+		if done.RowsAffected != 1 {
+			return errors.New("delivery mail claim lost")
+		}
+	}
+	if failed {
+		return errors.New("delivery mail deferred or pending review")
+	}
+	return nil
 }

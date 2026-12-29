@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useAdminAuthStore } from '@/stores/auth'
+import { deliveryLabels, usesDeliveryNotice } from '@/utils/manualDelivery'
 import { reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
@@ -22,7 +24,7 @@ const emit = defineEmits<{
   (e: 'success', parentId?: number | null): void
 }>()
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 const detailLoading = ref(false)
 const detailError = ref('')
@@ -65,6 +67,9 @@ const buildDeliveryDataPayload = () => {
 }
 
 const hasFulfillmentSubmitData = () => {
+  if (usesDeliveryNotice(selectedOrder.value)) {
+    return !!fulfillmentForm.note.trim() || fulfillmentForm.entries.some(entry => !!entry.value.trim())
+  }
   const data = buildDeliveryDataPayload()
   return Object.keys(data).length > 0
 }
@@ -76,22 +81,33 @@ const resetFulfillmentForm = () => {
   fulfillmentSuccess.value = ''
 }
 
-const fetchOrderDetail = async (orderId: number) => {
+const auth = useAdminAuthStore()
+let detailVersion = 0
+const current = (version: number, id: number) =>
+  version === detailVersion && props.modelValue && props.order?.id === id
+
+const fetchOrderDetail = async (orderId: number, version: number) => {
   detailLoading.value = true
-  detailError.value = ''
-  selectedOrder.value = null
   try {
     const response = await adminAPI.getOrder(orderId)
+    if (!current(version, orderId)) return
+    if (response.data.data?.id !== orderId) {
+      detailError.value = t('admin.orders.detailFetchFailed')
+      return
+    }
     selectedOrder.value = response.data.data
   } catch (err: any) {
-    detailError.value = err?.message || t('admin.orders.detailFetchFailed')
+    if (current(version, orderId)) detailError.value = err?.message || t('admin.orders.detailFetchFailed')
   } finally {
-    detailLoading.value = false
+    if (current(version, orderId)) detailLoading.value = false
   }
 }
 
 const submitFulfillment = async () => {
-  if (!selectedOrder.value) return
+  if (!auth.hasPermission('POST:/admin/fulfillments')) return
+  const id = selectedOrder.value?.id
+  const version = detailVersion
+  if (!id || !current(version, id) || detailLoading.value || fulfillmentSubmitting.value) return
   fulfillmentError.value = ''
   fulfillmentSuccess.value = ''
   if (!hasFulfillmentSubmitData()) {
@@ -101,12 +117,14 @@ const submitFulfillment = async () => {
   fulfillmentSubmitting.value = true
   try {
     await adminAPI.createFulfillment({
-      order_id: Number(selectedOrder.value.id),
+      order_id: id,
       delivery_data: buildDeliveryDataPayload(),
     })
+    if (!current(version, id)) return
     fulfillmentSuccess.value = t('admin.orders.fulfillmentSuccess')
     emit('success', props.parentId)
   } catch (err: any) {
+    if (!current(version, id)) return
     fulfillmentError.value = err?.message || t('admin.orders.fulfillmentFailed')
   } finally {
     fulfillmentSubmitting.value = false
@@ -114,35 +132,19 @@ const submitFulfillment = async () => {
 }
 
 const handleClose = () => {
+  if (fulfillmentSubmitting.value) return
+  ++detailVersion
   emit('update:modelValue', false)
-  selectedOrder.value = null
-  detailError.value = ''
-  resetFulfillmentForm()
 }
 
-// Watch for the order prop to trigger detail fetch
-watch(
-  () => props.order,
-  (newOrder) => {
-    if (newOrder && props.modelValue) {
-      resetFulfillmentForm()
-      fetchOrderDetail(newOrder.id)
-    }
-  }
-)
-
-watch(
-  () => props.modelValue,
-  (open) => {
-    if (open && props.order) {
-      resetFulfillmentForm()
-      fetchOrderDetail(props.order.id)
-    }
-    if (!open) {
-      handleClose()
-    }
-  }
-)
+watch(() => props.modelValue ? props.order?.id : undefined, (id) => {
+  const version = ++detailVersion
+  selectedOrder.value = null
+  detailError.value = ''
+  detailLoading.value = false
+  resetFulfillmentForm()
+  if (id) void fetchOrderDetail(id, version)
+}, { immediate: true })
 </script>
 
 <template>
@@ -176,11 +178,11 @@ watch(
 
           <form class="space-y-4" @submit.prevent="submitFulfillment">
             <div>
-              <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.orders.fulfillmentNote') }}</label>
+              <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ usesDeliveryNotice(selectedOrder) ? deliveryLabels(locale).content : t('admin.orders.fulfillmentNote') }}</label>
               <Textarea
                 v-model="fulfillmentForm.note"
                 rows="3"
-                :placeholder="t('admin.orders.fulfillmentNotePlaceholder')"
+                :placeholder="usesDeliveryNotice(selectedOrder) ? deliveryLabels(locale).hint : t('admin.orders.fulfillmentNotePlaceholder')"
               />
             </div>
 
@@ -213,8 +215,8 @@ watch(
               <Button class="w-full sm:w-auto" type="button" variant="outline" size="sm" @click="resetFulfillmentForm">
                 {{ t('admin.common.reset') }}
               </Button>
-              <Button class="w-full sm:w-auto" type="submit" size="sm" :disabled="fulfillmentSubmitting">
-                {{ fulfillmentSubmitting ? t('admin.orders.fulfillmentSubmitting') : t('admin.orders.fulfillmentSubmit') }}
+              <Button class="w-full sm:w-auto" type="submit" size="sm" :disabled="fulfillmentSubmitting || !auth.hasPermission('POST:/admin/fulfillments')">
+                {{ fulfillmentSubmitting ? t('admin.orders.fulfillmentSubmitting') : usesDeliveryNotice(selectedOrder) ? deliveryLabels(locale).submit : t('admin.orders.fulfillmentSubmit') }}
               </Button>
             </div>
           </form>

@@ -60,6 +60,9 @@ type writerAdapter struct {
 
 func (a writerAdapter) CreatePayment(input paymenttransport.CreatePaymentInput) (*paymenttransport.CreatePaymentResult, error) {
 	result, err := a.payments.CreatePayment(paymentapp.CreatePaymentInput{
+		Storefront:    true,
+		XRPayToken:    input.XRPayToken,
+		XRPayAction:   input.XRPayAction,
 		OrderID:       input.OrderID,
 		ChannelID:     input.ChannelID,
 		UseBalance:    input.UseBalance,
@@ -74,6 +77,8 @@ func (a writerAdapter) CreatePayment(input paymenttransport.CreatePaymentInput) 
 		return nil, nil
 	}
 	return &paymenttransport.CreatePaymentResult{
+		XRPayReview:      result.XRPayReview,
+		XRPayState:       result.XRPayState,
 		Payment:          result.Payment,
 		Channel:          result.Channel,
 		OrderPaid:        result.OrderPaid,

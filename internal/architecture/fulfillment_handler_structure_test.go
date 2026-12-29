@@ -27,7 +27,9 @@ func TestFulfillmentHTTPLivesInTransport(t *testing.T) {
 	assertFileDeclaresFunctions(t, filepath.Join(storeRoot, "store.go"), []string{"New"})
 	assertDirectoryGoFileBudget(t, domainRoot, 2)
 	assertDirectoryGoFileBudget(t, contractRoot, 2)
-	assertDirectoryGoFileBudget(t, applicationRoot, 3)
+	assertFileDeclaresFunctions(t, filepath.Join(applicationRoot, "mark_delivered.go"), []string{"MarkDelivered"})
+	// Service, errors, mapped stock, external delivery and delivery notice tests.
+	assertDirectoryGoFileBudget(t, applicationRoot, 5)
 	assertDirectoryGoFileBudget(t, storeRoot, 2)
 	assertProductionImportsAbsent(t, applicationRoot, moduleImportPath+"/internal/service")
 	assertProductionImportsAbsent(t, applicationRoot, moduleImportPath+"/internal/repository")
@@ -38,7 +40,7 @@ func TestFulfillmentHTTPLivesInTransport(t *testing.T) {
 		"AdminHandler", "ManualCreator", "AdminOrderReader", "CreateManualInput",
 	})
 	assertFileDeclaresFunctions(t, filepath.Join(transportRoot, "admin_handler.go"), []string{
-		"NewAdminHandler", "AdminCreateFulfillment", "AdminDownloadFulfillment",
+		"NewAdminHandler", "AdminCreateFulfillment", "AdminDownloadFulfillment", "AdminMarkDelivered",
 	})
 	assertDirectoryGoFileBudget(t, transportRoot, 3)
 

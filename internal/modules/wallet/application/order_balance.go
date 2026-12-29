@@ -58,6 +58,18 @@ func (s *Service) ApplyOrderBalance(tx walletcontract.Transaction, input walletc
 		return existing.Amount, nil
 	}
 
+	if s.protectOrderSpend {
+		if input.Actor.UserID != input.UserID || (input.Actor.Session == "" && input.Actor.MerchantCredential == 0) {
+			return money.Amount{}, walletcontract.ErrSpendSessionRequired
+		}
+		if input.Actor.MerchantCredential == 0 {
+			scope := walletcontract.SpendScope{UserID: input.UserID, OrderID: input.OrderID, OrderNo: input.OrderNo, Session: input.Actor.Session, Total: total.StringFixed(2), Amount: deduct.StringFixed(2), Currency: normalizeCurrency(input.Currency)}
+			if err := repository.AuthorizeOrderSpend(scope, s.verificationHMACKey); err != nil {
+				return money.Amount{}, err
+			}
+		}
+	}
+
 	before := account.Balance.Decimal.Round(2)
 	after := before.Sub(deduct).Round(2)
 	if after.LessThan(decimal.Zero) {

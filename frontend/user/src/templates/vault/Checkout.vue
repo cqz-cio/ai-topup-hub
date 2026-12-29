@@ -82,10 +82,20 @@
           </div>
 
           <template v-if="checkoutMode === 'guest'">
+            <CheckoutGuestContactHint class="mb-3.5" />
             <div class="grid gap-3 sm:grid-cols-2">
-              <Input v-model="guestEmail" type="email" class="h-11" :placeholder="t('checkout.guestEmailPlaceholder')" />
-              <Input v-model="guestPassword" type="password" class="h-11" :placeholder="t('checkout.guestPasswordPlaceholder')" />
+              <Input
+                v-model="guestEmail" v-bind="guestFieldAttrs('email')" type="email" autocomplete="email" class="h-11"
+                :aria-label="t('shopUi.guestEmail')" :placeholder="t('checkout.guestEmailPlaceholder')"
+              />
+              <Input
+                v-model="guestPassword" v-bind="guestFieldAttrs('password')" type="password" autocomplete="new-password" class="h-11"
+                :aria-label="t('shopUi.guestPassword')" :placeholder="t('checkout.guestPasswordPlaceholder')"
+              />
             </div>
+            <p v-if="guestFieldIssue" id="checkout-guest-error" class="mt-2 text-[13px] text-destructive">
+              {{ guestFieldIssue.message }}
+            </p>
 
             <div v-if="guestCaptchaEnabled" class="mt-3.5">
               <p class="mb-2 text-[11px] font-bold uppercase tracking-[0.1em] text-muted-foreground">{{ t('auth.common.captchaLabel') }}</p>
@@ -111,7 +121,6 @@
                 <li>{{ t('checkout.guestInstructions.password') }}</li>
               </ul>
             </div>
-            <p v-if="guestEmail && !guestEmailValid" class="mt-2 text-[13px] text-destructive">{{ t('error.email_invalid') }}</p>
           </template>
         </section>
       </div>
@@ -134,7 +143,6 @@
         </div>
 
         <div v-if="previewLoading || couponRefreshing" class="mt-3 text-xs text-muted-foreground">{{ previewStatusText }}</div>
-        <div v-if="checkoutAlert" class="mt-3.5 rounded-sm px-3 py-2.5 text-[13px] font-semibold" :class="checkoutAlert.level === 'error' ? 'bg-destructive/10 text-destructive' : 'bg-warning/10 text-warning'">{{ checkoutAlert.message }}</div>
 
         <!-- 支付方式 -->
         <div class="my-[18px] border-t pt-4">
@@ -172,7 +180,7 @@
                 >
                   <template v-if="channel.fee_policy === 'customer_surcharge'" #fees>
                     <div>{{ t('payment.feeLabel') }}：{{ formatChannelFeeRate(channel) }}</div>
-                    <div>{{ t('payment.fixedFeeLabel') }}：{{ formatChannelFixedFee(channel) }}</div>
+                    <div v-if="channel.provider_type !== 'epay' || channel.channel_type !== 'alipay' || Number(channel.fixed_fee) > 0">{{ t('payment.fixedFeeLabel') }}：{{ formatChannelFixedFee(channel) }}</div>
                   </template>
                 </Bep20PaymentOption>
                 <button v-else
@@ -192,7 +200,7 @@
                   </div>
                   <div v-if="channel.fee_policy === 'customer_surcharge'" class="mt-1.5 grid gap-0.5 text-[11.5px] text-warning">
                     <div>{{ t('payment.feeLabel') }}：{{ formatChannelFeeRate(channel) }}</div>
-                    <div>{{ t('payment.fixedFeeLabel') }}：{{ formatChannelFixedFee(channel) }}</div>
+                    <div v-if="channel.provider_type !== 'epay' || channel.channel_type !== 'alipay' || Number(channel.fixed_fee) > 0">{{ t('payment.fixedFeeLabel') }}：{{ formatChannelFixedFee(channel) }}</div>
                   </div>
                   <div v-if="isChannelDisabledForAmount(channel)" class="mt-1 text-[11px] text-warning">{{ channelAmountLimitHint(channel) }}</div>
                 </button>
@@ -210,16 +218,29 @@
           :updating="previewLoading || couponRefreshing || walletLoading"
         />
 
-        <Button class="h-11 w-full rounded-full font-bold" :disabled="!canSubmit" @click="handleSubmit">
+        <div
+          v-if="checkoutAlert" id="checkout-submit-notice" role="alert"
+          class="mb-3.5 rounded-sm px-3 py-2.5 text-[13px] font-semibold"
+          :class="checkoutAlert.level === 'error' ? 'bg-destructive/10 text-destructive' : 'bg-warning/10 text-warning'"
+        >
+          {{ checkoutAlert.message }}
+        </div>
+        <Button
+          class="h-11 w-full rounded-full font-bold" :disabled="submitDisabled"
+          :aria-describedby="checkoutAlert ? 'checkout-submit-notice' : undefined" @click="handleSubmit"
+        >
           {{ submitting ? t('checkout.submitting') : t('checkout.submitButton') }}
         </Button>
       </aside>
     </div>
+    <CheckoutSafetyNotice v-if="safetyOpen" @dismiss="safetyOpen = false" @confirm="confirmSafety" />
   </div>
 </template>
 
 <script setup lang="ts">
+import CheckoutSafetyNotice from '../../components/checkout/CheckoutSafetyNotice.vue'
 import CheckoutPaymentSummary from '../../components/checkout/CheckoutPaymentSummary.vue'
+import CheckoutGuestContactHint from '../../components/checkout/CheckoutGuestContactHint.vue'
 import { useI18n } from 'vue-i18n'
 import { ChevronRight, Package, ShoppingCart } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
@@ -241,7 +262,7 @@ const {
   checkoutItemCurrency, checkoutItemPriceParts, checkoutItemOriginalPriceParts, checkoutItemHasPriceDiscount,
   manualFormProducts, manualFormData, submitAttempted, getManualFieldLabel, getManualFieldPlaceholder, manualFieldError,
   couponCode, isResellerTenant,
-  checkoutMode, guestEmail, guestPassword, guestEmailValid,
+  checkoutMode, guestEmail, guestPassword, guestFieldIssue, guestFieldAttrs,
   guestCaptchaEnabled, captchaProvider, guestCaptchaPayload, guestTurnstileToken, guestTurnstileSiteKey,
   guestImageCaptchaRef, guestTurnstileRef, handleGuestCaptchaConfigStale,
   previewCurrency, previewOriginal, previewCoupon, previewPromotion, previewWholesale, previewMemberDiscount, previewTotal,
@@ -251,7 +272,7 @@ const {
   expectedFeeCents, expectedWalletPaidCents, selectedPaymentChannel,
   requiresOnlineChannel, paymentChannels, selectedChannelId, isChannelDisabledForAmount, channelAmountLimitHint,
   handleSelectChannel, formatChannelFeeRate, formatChannelFixedFee,
-  submitting, canSubmit, handleSubmit,
+  submitting, submitDisabled, handleSubmit, safetyOpen, confirmSafety,
 } = useCheckout()
 
 // 字符串模板 ref，逻辑在 composable 内，显式标记避免 noUnusedLocals 误报。

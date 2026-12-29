@@ -17,6 +17,7 @@ type User struct {
 	Locale                string       `gorm:"default:'zh-CN'" json:"locale"`                                // 语言偏好
 	Status                string       `gorm:"default:'active'" json:"status"`                               // 账号状态
 	MemberLevelID         uint         `gorm:"not null;default:0" json:"member_level_id"`                    // 当前会员等级ID
+	AlipayFeeRateBP       *int         `gorm:"column:alipay_fee_rate_bp;->" json:"-"`                        // 仅由客户定价写入。NULL 沿用渠道，0 免收
 	TotalRecharged        money.Amount `gorm:"type:decimal(20,2);not null;default:0" json:"total_recharged"` // 充值累计
 	TotalSpent            money.Amount `gorm:"type:decimal(20,2);not null;default:0" json:"total_spent"`     // 消费累计
 	AdminNote             string       `gorm:"type:text;default:''" json:"admin_note,omitempty"`             // 管理员备注（仅后台可见）
@@ -38,3 +39,15 @@ type User struct {
 func (User) TableName() string {
 	return "users"
 }
+
+// BrowserSession holds only a digest of the browser's random session cookie.
+type BrowserSession struct {
+	LoginProof   string `gorm:"size:16"`
+	CreatedAt    time.Time
+	ID           string    `gorm:"primaryKey;size:64"`
+	UserID       uint      `gorm:"not null;index"`
+	TokenVersion uint64    `gorm:"not null"`
+	ExpiresAt    time.Time `gorm:"index;not null"`
+}
+
+func (BrowserSession) TableName() string { return "customer_browser_sessions" }

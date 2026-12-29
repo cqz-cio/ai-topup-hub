@@ -2,7 +2,9 @@ package userauthwiring
 
 import (
 	"github.com/dujiao-next/internal/app/container"
+	"github.com/dujiao-next/internal/cache"
 	captchahttp "github.com/dujiao-next/internal/modules/captcha/transport/http"
+	"github.com/dujiao-next/internal/modules/identity/userauth/recovery"
 	userauthtransport "github.com/dujiao-next/internal/modules/identity/userauth/transport/http"
 )
 
@@ -25,6 +27,7 @@ func New(c *container.Container) Handlers {
 	login := userLoginTransportAdapter{auth: c.UserAuthService, settings: c.SettingService}
 	recorder := userLoginRecorderAdapter{logs: c.UserLoginLogService}
 	captcha := captchahttp.NewVerifier(c.CaptchaService)
+	guard := recovery.New(cache.Client(), c.Config.Redis.Prefix)
 
 	return Handlers{
 		Profile: userauthtransport.NewUserProfileHandler(
@@ -35,11 +38,12 @@ func New(c *container.Container) Handlers {
 		),
 		Password: userauthtransport.NewUserPasswordHandler(userPasswordTransportAdapter{
 			auth: c.UserAuthService, settings: c.SettingService,
-		}),
+		}, userauthtransport.RecoveryChecks{Captcha: captcha, Guard: guard}),
 		Verify: userauthtransport.NewUserVerifyHandler(
 			verify,
 			captcha,
 			verify,
+			guard,
 		),
 		Login: userauthtransport.NewUserLoginHandler(
 			login,

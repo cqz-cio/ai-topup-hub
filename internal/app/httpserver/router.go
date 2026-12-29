@@ -2,8 +2,10 @@ package httpserver
 
 import (
 	"fmt"
+	ipaccesshttp "github.com/dujiao-next/internal/modules/ipaccess/transport/http"
 	"net"
 	"net/http"
+	"os"
 	"path"
 	"sort"
 	"strings"
@@ -243,11 +245,15 @@ func SetupRouter(cfg *config.Config, c *container.Container) *gin.Engine {
 	r.Use(middleware.RequestIDMiddleware())
 	r.Use(middleware.RecoveryMiddleware())
 	r.Use(middleware.LoggerMiddleware(log))
+	if c.IPAccess != nil {
+		r.Use(ipaccesshttp.Guard(c.IPAccess))
+		ipaccesshttp.RegisterSnapshot(r, c.IPAccess, os.Getenv("QZ_IP_ACCESS_GATEWAY_TOKEN"))
+	}
 	r.Use(middleware.CORSMiddleware(cfg.CORS))
 	r.Use(middleware.CallbackRouteMiddleware(c.SettingService, paymentCallbackHandler, paymentWebhookHandler, upstreamHandler, middleware.RateLimitMiddleware(redisClient, callbackRule, middleware.KeyByIP)))
-	publicpagewiring.New(c, publicCatalogHandler, publicContentHandler).Register(
-		r.Group("", middleware.ConcurrencyLimit(64), middleware.ResellerTenantMiddleware(c.ResellerDomainResolver)), web.UserFS(),
-	)
+	publicPages := r.Group("", middleware.ConcurrencyLimit(64), middleware.ResellerTenantMiddleware(c.ResellerDomainResolver))
+	publicpagewiring.New(c, publicCatalogHandler, publicContentHandler).Register(publicPages, web.UserFS())
+	publicpagewiring.RegisterBigejia(publicPages, publicCatalogHandler, c.SettingService)
 
 	// 静态文件服务（上传的图片）必须放在前面。
 	// SVG 强制下载并禁止脚本：即使上传校验被绕过，直接打开 /uploads/x.svg 也不会在站点源下执行脚本；

@@ -12,7 +12,7 @@
         <ErrorBoundary>
           <RouterView v-slot="{ Component }">
             <Transition name="page-fade" mode="out-in">
-              <component :is="Component" />
+              <component :is="Component" :key="detailKey" />
             </Transition>
           </RouterView>
         </ErrorBoundary>
@@ -25,7 +25,7 @@
           <ErrorBoundary>
             <RouterView v-slot="{ Component }">
               <Transition name="page-fade" mode="out-in">
-                <component :is="Component" />
+                <component :is="Component" :key="detailKey" />
               </Transition>
             </RouterView>
           </ErrorBoundary>
@@ -39,8 +39,10 @@
       <Toast />
       <ConfirmDialog />
       <PaymentBalanceDialog />
+      <WalletConfirmationDialog />
       <ProductContactDialog />
       <SupportWidget v-if="supportEnabled" />
+      <StoreEntryNotices v-if="appStore.config && isStoreEntryRoute(route.name)" />
     </div>
   </ConfigProvider>
 </template>
@@ -53,6 +55,7 @@ import './styles/oceanReading.css'
 import { getBrandPageScene } from './utils/brandPageScene'
 import { ConfigProvider } from 'reka-ui'
 import { useRoute } from 'vue-router'
+import { isStoreEntryRoute } from './components/announcements/entryNotice'
 import { useAppStore } from './stores/app'
 import { getActiveTemplate } from './templates/registry'
 import Navbar from './components/Navbar.vue'
@@ -61,6 +64,7 @@ import Loading from './components/Loading.vue'
 import Toast from './components/Toast.vue'
 import ConfirmDialog from './components/ConfirmDialog.vue'
 import PaymentBalanceDialog from './components/PaymentBalanceDialog.vue'
+import WalletConfirmationDialog from './components/WalletConfirmationDialog.vue'
 import ProductContactDialog from './components/product/ProductContactDialog.vue'
 import ErrorBoundary from './components/ErrorBoundary.vue'
 import BackToTop from './components/BackToTop.vue'
@@ -71,12 +75,21 @@ import { useSiteIdentity } from './composables/useSiteIdentity'
 const VaultLayout = defineAsyncComponent(() => import('./templates/vault/layout/VaultLayout.vue'))
 const OceanSceneMotion = defineAsyncComponent(() => import('./components/OceanSceneMotion.vue'))
 const BrandSceneMotion = defineAsyncComponent(() => import('./components/BrandSceneMotion.vue'))
+const StoreEntryNotices = defineAsyncComponent(() => import('./components/announcements/StoreEntryNotices.vue'))
 const SupportWidget = defineAsyncComponent(() => import('./components/support/SupportWidget.vue'))
 
 // config 由 router.beforeEach 统一加载，无需在此重复调用
 const appStore = useAppStore()
 const route = useRoute()
 useSiteIdentity()
+
+// Recreate only record-specific pages. Payment return flags may change within one order.
+const detailKey = computed(() => {
+  if (['order-detail', 'guest-order-detail', 'recharge-order-detail', 'blog-detail'].includes(String(route.name))) return route.path
+  if (route.name !== 'payment') return undefined
+  return JSON.stringify(Object.entries(route.query).filter(([key]) =>
+    /^(?:amp;)*(?:order_no|out_trade_no|guest|recharge_no|biz_type)$/i.test(key.trim())))
+})
 const isResellerConsole = computed(() => route.meta.resellerConsole === true)
 const isStandalone = computed(() => route.meta.standalone === true)
 const supportEnabled = computed(() => !!appStore.config && !isStandalone.value && !isResellerConsole.value && !appStore.isResellerTenant)

@@ -3,13 +3,12 @@ package application
 import (
 	"time"
 
+	"github.com/dujiao-next/internal/constants"
 	ordercontract "github.com/dujiao-next/internal/modules/order/contract"
 	orderdomain "github.com/dujiao-next/internal/modules/order/domain"
-
 	walletapp "github.com/dujiao-next/internal/modules/wallet/application"
 	walletcontract "github.com/dujiao-next/internal/modules/wallet/contract"
 	"github.com/dujiao-next/internal/shared/money"
-
 	"github.com/shopspring/decimal"
 )
 
@@ -21,6 +20,7 @@ func ApplyWalletBalance(
 	tx ordercontract.Transaction,
 	order *orderdomain.Order,
 	useBalance bool,
+	actors ...walletcontract.SpendActor,
 ) (decimal.Decimal, error) {
 	if tx == nil {
 		return decimal.Zero, ErrOrderUpdateFailed
@@ -32,7 +32,12 @@ func ApplyWalletBalance(
 		return decimal.Zero, walletcontract.ErrAccountNotFound
 	}
 
+	var actor walletcontract.SpendActor
+	if len(actors) > 0 {
+		actor = actors[0]
+	}
 	amount, err := wallets.ApplyOrderBalance(tx.Wallets(), walletcontract.OrderBalanceInput{
+		Actor: actor, OrderNo: order.OrderNo,
 		OrderID:          order.ID,
 		UserID:           order.UserID,
 		TotalAmount:      order.TotalAmount,
@@ -117,4 +122,43 @@ func ReleaseWalletBalance(
 		order.UpdatedAt = time.Now()
 	}
 	return amount.Decimal.Round(2), nil
+}
+
+type checkoutBindings interface {
+	XRCheckoutOrder(string, bool, time.Time) (uint, error)
+	BindXRCheckout(string, uint, time.Time) error
+}
+
+// A digest is a lookup hint, never permission to read a guest or another
+// tenant's order. Recheck the ordinary credential and tenant rules every time.
+func resumeXRCheckout(store ordercontract.Store, in orderCreateParams, lock bool) (*orderdomain.Order, error) {
+	if in.XRPayKey == "" {
+		return nil, nil
+	}
+	b, ok := store.(checkoutBindings)
+	if !ok {
+		return nil, ErrOrderFetchFailed
+	}
+	now := time.Now()
+	id, err := b.XRCheckoutOrder(in.XRPayKey, lock, now)
+	if err != nil {
+		return nil, ErrOrderFetchFailed
+	}
+	if id == 0 {
+		return nil, nil
+	}
+	var prior *orderdomain.Order
+	scope := orderScopeFromTenant(in.Tenant)
+	if in.IsGuest {
+		prior, err = store.GetByIDAndGuestScoped(id, in.GuestEmail, in.GuestPassword, scope)
+	} else if in.UserID != 0 {
+		prior, err = store.GetByIDAndUserScoped(id, in.UserID, scope)
+	}
+	if err != nil {
+		return nil, ErrOrderFetchFailed
+	}
+	if prior == nil || prior.ID != id || prior.ParentID != nil || prior.Status != constants.OrderStatusPendingPayment || prior.PaidAt != nil || prior.ExpiresAt == nil || !prior.ExpiresAt.After(now) {
+		return nil, nil
+	}
+	return prior, nil
 }

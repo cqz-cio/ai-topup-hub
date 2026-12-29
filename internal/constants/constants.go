@@ -271,6 +271,9 @@ const (
 	PromotionTypeFixed        = "fixed"
 	PromotionTypePercent      = "percent"
 	PromotionTypeSpecialPrice = "special_price"
+	PromotionTypeMarginPrice  = "margin_price" // 兼容已有的公开成交价活动
+	PromotionTypeMarginRate   = "margin_rate"  // 保留几折毛利，5 表示保留 50%
+	PromotionTypeMarginFixed  = "margin_fixed" // 公开原价的降价金额
 )
 
 // 适用范围常量
@@ -350,6 +353,7 @@ const (
 	CaptchaSceneLogin            = "login"
 	CaptchaSceneRegisterSendCode = "register_send_code"
 	CaptchaSceneResetSendCode    = "reset_send_code"
+	CaptchaSceneResetSubmit      = "reset_submit"
 	CaptchaSceneGuestCreateOrder = "guest_create_order"
 	CaptchaSceneGiftCardRedeem   = "gift_card_redeem"
 )
@@ -413,12 +417,14 @@ const (
 // 采购单状态常量
 const (
 	ProcurementStatusPending           = "pending"
+	ProcurementStatusManualReview      = "manual_review"
 	ProcurementStatusSubmitted         = "submitted"
 	ProcurementStatusAccepted          = "accepted"
 	ProcurementStatusRejected          = "rejected"
 	ProcurementStatusFailed            = "failed"
 	ProcurementStatusPartiallyRefunded = "partially_refunded"
 	ProcurementStatusFulfilled         = "fulfilled"
+	ProcurementStatusManualDelivered   = "manual_delivered"
 	ProcurementStatusCompleted         = "completed"
 	ProcurementStatusRefunded          = "refunded"
 	ProcurementStatusCanceled          = "canceled"

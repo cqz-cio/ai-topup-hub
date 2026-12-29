@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	procurementcontract "github.com/dujiao-next/internal/modules/procurement/contract"
+	walletcontract "github.com/dujiao-next/internal/modules/wallet/contract"
 	"strconv"
 	"strings"
 
@@ -42,6 +43,8 @@ var (
 
 // CreatePaymentInput 创建支付输入。
 type CreatePaymentInput struct {
+	XRPayAction   *paymentdomain.XRPayAction
+	XRPayToken    string
 	OrderID       uint
 	ChannelID     uint
 	UseBalance    bool
@@ -52,6 +55,8 @@ type CreatePaymentInput struct {
 
 // CreatePaymentResult 创建支付结果。
 type CreatePaymentResult struct {
+	XRPayReview      *paymentdomain.XRPayReview
+	XRPayState       *paymentdomain.XRPayState
 	Payment          *paymentdomain.Payment
 	Channel          *paymentdomain.PaymentChannel
 	OrderPaid        bool
@@ -74,15 +79,19 @@ type PaymentWriter interface {
 
 // CreatePaymentRequest 用户创建支付请求。
 type CreatePaymentRequest struct {
-	OrderNo    string `json:"order_no" binding:"required"`
-	ChannelID  uint   `json:"channel_id"`
-	UseBalance bool   `json:"use_balance"`
+	XRPayAction *paymentdomain.XRPayAction `json:"xrpay_action,omitempty"`
+	XRPayToken  string                     `json:"xrpay_token" binding:"max=96"`
+	OrderNo     string                     `json:"order_no" binding:"required"`
+	ChannelID   uint                       `json:"channel_id"`
+	UseBalance  bool                       `json:"use_balance"`
 }
 
 // CreateGuestPaymentRequest 游客发起支付请求。
 type CreateGuestPaymentRequest struct {
-	OrderNo   string `json:"order_no" binding:"required"`
-	ChannelID uint   `json:"channel_id" binding:"required"`
+	XRPayAction *paymentdomain.XRPayAction `json:"xrpay_action,omitempty"`
+	XRPayToken  string                     `json:"xrpay_token" binding:"max=96"`
+	OrderNo     string                     `json:"order_no" binding:"required"`
+	ChannelID   uint                       `json:"channel_id" binding:"required"`
 }
 
 // WriteHandler 处理前台支付创建与捕获 HTTP。
@@ -124,6 +133,8 @@ func (h *WriteHandler) CreatePayment(c *gin.Context) {
 
 	result, err := h.payments.CreatePayment(CreatePaymentInput{
 		OrderID:       order.ID,
+		XRPayToken:    req.XRPayToken,
+		XRPayAction:   req.XRPayAction,
 		ChannelID:     req.ChannelID,
 		UseBalance:    req.UseBalance,
 		ClientIP:      c.ClientIP(),
@@ -135,6 +146,14 @@ func (h *WriteHandler) CreatePayment(c *gin.Context) {
 		return
 	}
 
+	if result.XRPayState != nil {
+		response.Success(c, gin.H{"xrpay_state": result.XRPayState})
+		return
+	}
+	if result.XRPayReview != nil {
+		response.Success(c, gin.H{"xrpay_review": result.XRPayReview})
+		return
+	}
 	response.Success(c, paymentpresenter.NewCreatePaymentResp(&paymentpresenter.CreatePaymentResultView{
 		Payment:          result.Payment,
 		Channel:          result.Channel,
@@ -213,6 +232,8 @@ func (h *WriteHandler) CreateGuestPayment(c *gin.Context) {
 	}
 	result, err := h.payments.CreatePayment(CreatePaymentInput{
 		OrderID:       guestOrder.ID,
+		XRPayToken:    req.XRPayToken,
+		XRPayAction:   req.XRPayAction,
 		ChannelID:     req.ChannelID,
 		UseBalance:    false,
 		ClientIP:      c.ClientIP(),
@@ -221,6 +242,14 @@ func (h *WriteHandler) CreateGuestPayment(c *gin.Context) {
 	})
 	if err != nil {
 		respondPaymentCreateError(c, err)
+		return
+	}
+	if result.XRPayState != nil {
+		response.Success(c, gin.H{"xrpay_state": result.XRPayState})
+		return
+	}
+	if result.XRPayReview != nil {
+		response.Success(c, gin.H{"xrpay_review": result.XRPayReview})
 		return
 	}
 	response.Success(c, paymentpresenter.NewCreatePaymentResp(&paymentpresenter.CreatePaymentResultView{
@@ -338,6 +367,11 @@ func retryAfterSeconds(err error) int64 {
 }
 
 func respondPaymentCreateError(c *gin.Context, err error) {
+	var confirmation *walletcontract.SpendConfirmationRequired
+	if errors.As(err, &confirmation) {
+		response.ErrorWithData(c, response.CodeBadRequest, confirmation.Error(), gin.H{"wallet_confirmation": confirmation})
+		return
+	}
 	var block *procurementcontract.PaymentBlock
 	if errors.As(err, &block) {
 		response.ErrorWithData(c, response.CodeBadRequest, block.Error(), gin.H{"payment_block": block})
@@ -365,6 +399,7 @@ var paymentCreateErrorRules = concatMappedErrors(
 		{target: ErrOrderStatusInvalid, code: response.CodeBadRequest, key: "error.order_status_invalid"},
 		{target: ErrPaymentChannelNotFound, code: response.CodeNotFound, key: "error.payment_channel_not_found"},
 		{target: ErrPaymentChannelInactive, code: response.CodeBadRequest, key: "error.payment_channel_inactive"},
+		{target: paymentdomain.ErrXRPayAmountBusy, code: response.CodeBadRequest, key: "error.payment_channel_busy"},
 	},
 	paymentProviderGatewayErrorRules,
 	[]mappedError{

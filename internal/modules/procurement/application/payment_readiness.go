@@ -44,20 +44,20 @@ func (s *Service) fundingNeeds(order *procurementdomain.LocalOrder) ([]fundingNe
 			if strings.TrimSpace(item.FulfillmentType) != constants.FulfillmentTypeUpstream {
 				continue
 			}
-			if s.mappingRepo == nil || item.Quantity <= 0 || !item.CostPrice.Decimal.IsPositive() {
+			amount, currency := item.PurchaseLimit(order.Currency)
+			if s.mappingRepo == nil || item.Quantity <= 0 || !amount.IsPositive() {
 				return unavailableBalance()
 			}
 			id, found, err := s.mappingRepo.FindConnectionID(item.ProductID)
 			if err != nil || !found || id == 0 {
 				return unavailableBalance()
 			}
-			currency := strings.ToUpper(strings.TrimSpace(order.Currency))
 			need, exists := needs[id]
 			if currency == "" || (exists && need.currency != currency) {
 				return unavailableBalance()
 			}
 			need.connectionID, need.currency = id, currency
-			need.amount = need.amount.Add(item.CostPrice.Decimal.Mul(decimal.NewFromInt(int64(item.Quantity))))
+			need.amount = need.amount.Add(amount)
 			needs[id] = need
 		}
 		return nil

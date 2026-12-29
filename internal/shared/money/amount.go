@@ -67,3 +67,18 @@ func (m *Amount) Scan(value any) error {
 func (m Amount) String() string {
 	return m.Decimal.Round(2).StringFixed(2)
 }
+
+// SupplierCost preserves the original unit bid independently of the local selling currency.
+type SupplierCost struct {
+	SupplierUnitCost Amount          `gorm:"type:decimal(20,2);not null;default:0" json:"-"`
+	SupplierCurrency string          `gorm:"type:varchar(10);not null;default:''" json:"-"`
+	SupplierCNYRate  decimal.Decimal `gorm:"column:supplier_cny_rate;type:decimal(20,8);not null;default:0" json:"-"`
+}
+
+func (c SupplierCost) TotalCNY(quantity int) *Amount {
+	if c.SupplierCurrency == "" || !c.SupplierCNYRate.IsPositive() || !c.SupplierUnitCost.Decimal.IsPositive() {
+		return nil
+	}
+	total := FromDecimal(c.SupplierUnitCost.Decimal.Mul(decimal.NewFromInt(int64(quantity))).Mul(c.SupplierCNYRate))
+	return &total
+}

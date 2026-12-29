@@ -15,6 +15,8 @@ func TestStatusConsistencyRefundWindows(t *testing.T) {
 		{"canceled partial refund", constants.ProcurementStatusCanceled, "partially_refunded", true},
 		{"canceled normalization", constants.ProcurementStatusCanceled, "  CaNcElLeD  ", true},
 		{"fulfilled partial refund", constants.ProcurementStatusFulfilled, "partially_refunded", true},
+		{"manual delivery confirmed upstream", constants.ProcurementStatusManualDelivered, "delivered", true},
+		{"manual delivery still awaiting supplier", constants.ProcurementStatusManualDelivered, "accepted", false},
 		{"completed refunded", constants.ProcurementStatusCompleted, "refunded", true},
 		{"accepted partial refund", constants.ProcurementStatusAccepted, "partially_refunded", false},
 		{"submitted refunded", constants.ProcurementStatusSubmitted, "refunded", false},

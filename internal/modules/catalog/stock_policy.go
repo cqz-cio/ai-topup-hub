@@ -135,6 +135,14 @@ func StockRange(quantity int64) (string, *int, *int) {
 	}
 }
 
+// CombinedUpstreamStock counts sellable local cards and the remaining supplier stock.
+func CombinedUpstreamStock(local int64, upstream int) int64 {
+	if upstream < 0 {
+		return -1
+	}
+	return local + int64(upstream)
+}
+
 // StockQuantity 按交付类型选择已经计算完成的可用库存。
 func StockQuantity(fulfillmentType string, autoStockAvailable int64, manualStockAvailable int) int64 {
 	if strings.TrimSpace(fulfillmentType) == constants.FulfillmentTypeAuto {

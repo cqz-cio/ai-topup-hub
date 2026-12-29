@@ -3,20 +3,21 @@ package producthttp
 import (
 	"errors"
 	"strings"
-
-	memberleveldomain "github.com/dujiao-next/internal/modules/memberlevel/domain"
-	promotiondomain "github.com/dujiao-next/internal/modules/promotion/domain"
-
-	productcontract "github.com/dujiao-next/internal/modules/catalog/product/contract"
-	productdomain "github.com/dujiao-next/internal/modules/catalog/product/domain"
-	productpresenter "github.com/dujiao-next/internal/modules/catalog/product/transport/presenter"
+	"time"
 
 	"github.com/dujiao-next/internal/constants"
 	domaincatalog "github.com/dujiao-next/internal/modules/catalog"
 	categorypresenter "github.com/dujiao-next/internal/modules/catalog/category/transport/presenter"
+	productcontract "github.com/dujiao-next/internal/modules/catalog/product/contract"
+	productdomain "github.com/dujiao-next/internal/modules/catalog/product/domain"
+	productpresenter "github.com/dujiao-next/internal/modules/catalog/product/transport/presenter"
+	memberleveldomain "github.com/dujiao-next/internal/modules/memberlevel/domain"
+	promotionapp "github.com/dujiao-next/internal/modules/promotion/application"
 	promotioncontract "github.com/dujiao-next/internal/modules/promotion/contract"
+	promotiondomain "github.com/dujiao-next/internal/modules/promotion/domain"
 	reseller "github.com/dujiao-next/internal/modules/reseller/contract"
 	"github.com/dujiao-next/internal/shared/money"
+
 	"github.com/shopspring/decimal"
 )
 
@@ -81,6 +82,7 @@ func (v *publicProductView) toProductResp() productpresenter.Product {
 	}
 
 	resp := productpresenter.Product{
+		NewArrival:           productpresenter.ArrivalWindow(v.Product.FirstListedAt, time.Now()),
 		ID:                   v.Product.ID,
 		CategoryID:           v.Product.CategoryID,
 		Slug:                 v.Product.Slug,
@@ -151,7 +153,18 @@ func isResellerDisplayHiddenError(err error) bool {
 		errors.Is(err, reseller.ErrPricingModeInvalid)
 }
 
+func (h *PublicHandler) decorateForCustomer(product *productdomain.Product, tenant reseller.TenantContext, batch *reseller.DisplayPricingBatch, level *memberleveldomain.MemberLevel, prices map[[2]uint]money.Amount) (productpresenter.Product, error) {
+	if isResellerTenant(tenant) {
+		return h.decoratePublicProductForTenant(product, h.promotions, tenant, batch, level)
+	}
+	return h.decoratePrices(product, h.promotions, prices, level)
+}
+
 func (h *PublicHandler) decoratePublicProduct(product *productdomain.Product, promotions ProductPromotionDecorator, userLevel ...*memberleveldomain.MemberLevel) (productpresenter.Product, error) {
+	return h.decoratePrices(product, promotions, nil, userLevel...)
+}
+
+func (h *PublicHandler) decoratePrices(product *productdomain.Product, promotions ProductPromotionDecorator, prices map[[2]uint]money.Amount, userLevel ...*memberleveldomain.MemberLevel) (productpresenter.Product, error) {
 	if product == nil {
 		return productpresenter.Product{}, nil
 	}
@@ -162,12 +175,21 @@ func (h *PublicHandler) decoratePublicProduct(product *productdomain.Product, pr
 	item.Product.PriceAmount = displayPrice
 	h.decorateProductStock(product, &item)
 
+	var sale *promotiondomain.Promotion
+	now := time.Now()
 	// 获取所有活动规则用于前端展示
 	if promotions != nil {
 		allRules, err := promotions.GetProductPromotions(product.ID)
-		if err == nil && len(allRules) > 0 {
+		if err != nil {
+			return productpresenter.Product{}, err
+		}
+		sale = promotionapp.SelectMargin(allRules, now)
+		if len(allRules) > 0 {
 			rules := make([]productpresenter.PromotionRule, 0, len(allRules))
 			for _, r := range allRules {
+				if promotiondomain.IsMarginType(r.Type) {
+					continue
+				}
 				rules = append(rules, productpresenter.PromotionRule{
 					ID:        r.ID,
 					Name:      strings.TrimSpace(r.Name),
@@ -216,7 +238,7 @@ func (h *PublicHandler) decoratePublicProduct(product *productdomain.Product, pr
 	for _, sku := range item.Product.SKUs {
 		sv := publicSKUView{ProductSKU: sku}
 
-		if promotions != nil && sku.IsActive {
+		if sale == nil && promotions != nil && sku.IsActive {
 			priceCarrier := *product
 			priceCarrier.PriceAmount = sku.PriceAmount
 			promotion, discountedPrice, err := promotions.ApplyPromotion(&priceCarrier, 1)
@@ -232,7 +254,7 @@ func (h *PublicHandler) decoratePublicProduct(product *productdomain.Product, pr
 				}
 			}
 		}
-		if sku.IsActive {
+		if sale == nil && sku.IsActive {
 			// Match order pricing: best promotion/quantity price, then level price.
 			base := sku.PriceAmount.Decimal
 			if sv.PromotionPriceAmount != nil && sv.PromotionPriceAmount.Decimal.LessThan(base) {
@@ -270,7 +292,12 @@ func (h *PublicHandler) decoratePublicProduct(product *productdomain.Product, pr
 		item.PromotionPriceAmount = displayPromotionPrice
 	}
 
-	return item.toProductResp(), nil
+	resp := item.toProductResp()
+	applyUserProductPrices(&resp, prices, displaySKUID)
+	if sale != nil {
+		applyTimedPrices(&resp, product, sale, displaySKUID, now)
+	}
+	return resp, nil
 }
 
 func (h *PublicHandler) decoratePublicProductForTenant(

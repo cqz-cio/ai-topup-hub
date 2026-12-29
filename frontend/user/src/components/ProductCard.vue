@@ -7,7 +7,7 @@
     :style="{ animationDelay: `${index * animationStep}ms` }"
     @click="$emit('click', product.slug)">
     <!-- Image Area -->
-    <div class="aspect-[4/3] overflow-hidden bg-muted relative shrink-0">
+    <div class="tag-area aspect-[4/3] overflow-hidden bg-muted relative shrink-0">
       <div
         class="absolute inset-0 z-10 transition-colors duration-300"
         :class="soldOut ? 'bg-black/15' : 'bg-black/15 group-hover:bg-black/5'"
@@ -29,13 +29,16 @@
         v-if="soldOut"
         variant="destructive"
         size="xs"
-        class="absolute left-2 top-2 md:left-4 md:top-4 z-30 tracking-wider shadow-sm"
+        class="absolute left-2 z-30 tracking-wider shadow-sm"
+        :class="arrivalWindow ? 'bottom-2' : 'top-2 md:left-4 md:top-4'"
       >
         {{ t('products.stockStatus.outOfStock') }}
       </Badge>
 
       <!-- Tags -->
-      <div v-if="!soldOut && product.tags && product.tags.length > 0"
+      <NewArrivalTag v-if="arrivalWindow" class="new-corner" />
+      <SaleTag v-if="liveOffer" :class="{ 'separate-label': arrivalWindow }" class="absolute right-2 top-2 z-30" />
+      <div :class="{ 'separate-label': arrivalWindow }" v-else-if="!soldOut && product.tags && product.tags.length > 0"
         class="absolute top-2 right-2 md:top-4 md:right-4 z-20 flex flex-wrap gap-1 md:gap-2 justify-end">
         <span v-for="(tag, tagIndex) in product.tags.slice(0, maxTags)" :key="tagIndex"
           class="inline-flex items-center rounded-md border border-white/25 bg-black/55 px-2 md:px-3 py-0.5 md:py-1 text-xs font-medium text-white backdrop-blur-sm">
@@ -94,11 +97,14 @@
         {{ getLocalizedText(product.description) }}
       </p>
 
+      <SaleStrip v-if="liveOffer" :offer="liveOffer" class="my-2" />
       <div class="flex items-center justify-between border-t pt-2 md:pt-4 mt-auto">
         <div class="flex flex-col">
           <span class="hidden md:block text-xs text-muted-foreground uppercase tracking-wider">{{ t('products.price') }}</span>
+          <span v-if="product.price_unavailable">{{ t('timedOffer.unavailable') }}</span>
+          <span v-else-if="product.timed_offer && !liveOffer" class="text-lg font-semibold">{{ saleMoney(product.timed_offer.regular, siteCurrency) }}</span>
           <span
-            v-if="hasPromotionPrice(product)"
+            v-else-if="hasPromotionPrice(product)"
             class="theme-price-sm theme-price-promotion"
             :aria-label="t('products.promotionPriceAria', { price: formatPrice(getPromotionPriceAmount(product), siteCurrency) })"
           >
@@ -111,7 +117,8 @@
           >
             {{ formatPrice(product.price_amount, siteCurrency) }}
           </span>
-          <div v-if="hasPromotionPrice(product)" class="mt-0.5 flex flex-wrap items-center gap-1.5">
+          <div v-if="liveOffer" class="text-xs text-muted-foreground line-through">{{ saleMoney(liveOffer.regular, siteCurrency) }}</div>
+          <div v-else-if="!product.timed_offer && hasPromotionPrice(product)" class="mt-0.5 flex flex-wrap items-center gap-1.5">
             <span
               class="hidden md:inline text-xs text-muted-foreground opacity-80 line-through"
               :aria-label="t('products.originalPriceAria', { price: formatPrice(product.price_amount, siteCurrency) })"
@@ -141,7 +148,7 @@
             size="icon"
             class="w-8 h-8 md:w-9 md:h-9"
             :aria-label="t('products.quickBuyAria')"
-            :disabled="soldOut"
+            :disabled="soldOut || product.price_unavailable"
             @click.stop="$emit('quickBuy', product)"
           >
             <ShoppingCart class="h-4 w-4" />
@@ -163,6 +170,12 @@
 </template>
 
 <script setup lang="ts">
+import SaleStrip from '@/components/commerce/SaleStrip.vue'
+import { useLiveOffer } from '@/composables/useOfferExpiry'
+import { saleMoney } from '@/utils/timedOffer'
+import NewArrivalTag from '@/components/commerce/NewArrivalTag.vue'
+import { useLiveWindow } from '@/composables/useOfferExpiry'
+import SaleTag from '@/components/commerce/SaleTag.vue'
 import ProductContactButton from './product/ProductContactButton.vue'
 import { isContactFirstProduct } from '../utils/contactFirstProducts'
 import { useI18n } from 'vue-i18n'
@@ -192,6 +205,8 @@ defineEmits<{
 }>()
 
 const { t } = useI18n()
+const arrivalWindow = useLiveWindow(() => props.product?.new_arrival)
+const liveOffer = useLiveOffer(() => props.product?.timed_offer)
 const { getLocalizedText, siteCurrency, formatPrice } = useLocalized()
 const { getPurchaseTypeLabel, getFulfillmentTypeLabel, getStockBadgeVariant, getStockStatusLabel, isSoldOut, hasPromotionPrice, getPromotionPriceAmount, hasPromotionRules, hasWholesalePrices } = useProductLabels()
 
@@ -228,3 +243,14 @@ const handleImageError = () => {
   }
 }
 </script>
+
+<style scoped>
+.tag-area { container-type: inline-size; }
+.tag-area .new-corner { z-index: 31; top: 7px; left: 7px; }
+@container (max-width: 205px) {
+  .tag-area .separate-label { top: 40px; }
+}
+@container (min-width: 206px) {
+  .tag-area .separate-label { max-width: calc(100% - 105px); }
+}
+</style>

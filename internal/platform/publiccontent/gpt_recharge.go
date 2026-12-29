@@ -20,6 +20,7 @@ type Link struct{ Title, Path string }
 type RechargeGuide struct {
 	CatalogIdentities                            map[string]string
 	CategorySlug, Path, Title, SEOTitle, Summary string
+	SEODescription                               string
 	UpdatedAt                                    string
 	Sections                                     []Section
 	ProductCategories, BlogSlugs                 []string
@@ -90,6 +91,9 @@ func GPTRecharge() RechargeGuide {
 	var guide RechargeGuide
 	if err := json.Unmarshal(rechargeJSON, &guide); err != nil {
 		panic(err)
+	}
+	if strings.TrimSpace(guide.SEODescription) == "" {
+		guide.SEODescription = guide.Summary
 	}
 	return guide
 }

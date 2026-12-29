@@ -674,3 +674,33 @@ func TestRefundedCostUsesParentOrderChildrenCostBasis(t *testing.T) {
 		t.Fatalf("unexpected parent refund metrics: %+v", result)
 	}
 }
+
+func TestConvertedLineTotalIsSharedByOverviewTrendsRankingsAndRefunds(t *testing.T) {
+	repo, db := setupDashboardRepositoryTest(t)
+	now := time.Now().UTC()
+	category := createDashboardCategory(t, db, "fx-reporting")
+	product := &productdomain.Product{CategoryID: category.ID, Slug: "fx-report", TitleJSON: jsonmap.JSON{"zh-CN": "样品"}, PurchaseType: constants.ProductPurchaseMember, FulfillmentType: constants.FulfillmentTypeUpstream, IsActive: true}
+	if err := db.Create(product).Error; err != nil {
+		t.Fatal(err)
+	}
+	order := createDashboardProfitOrderWithItem(t, db, product, "FX-RPT", constants.OrderStatusPartiallyRefunded, 300, 67, "样品", now)
+	if err := db.Model(&orderdomain.OrderItem{}).Where("order_id = ?", order.ID).Updates(map[string]interface{}{"cost_total": "201.20", "cost_price": "67.07", "quantity": 3}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&orderdomain.OrderRefundRecord{OrderID: order.ID, UserID: 1, Type: constants.OrderRefundTypeManual, Amount: money.FromDecimal(decimal.NewFromInt(150)), Currency: "CNY", CreatedAt: now, UpdatedAt: now}).Error; err != nil {
+		t.Fatal(err)
+	}
+	start, end := now.Add(-time.Hour), now.Add(time.Hour)
+	overview, err := repo.GetProfitOverview(start, end)
+	if err != nil || overview.TotalCost != 201.20 || overview.RefundedCost != 100.60 {
+		t.Fatalf("overview %+v %v", overview, err)
+	}
+	trends, err := repo.GetProfitTrends(start, end)
+	if err != nil || len(trends) != 1 || trends[0].Cost != 201.20 || trends[0].RefundedCost != 100.60 {
+		t.Fatalf("trends %+v %v", trends, err)
+	}
+	ranking, err := repo.GetTopProducts(start, end, 5)
+	if err != nil || len(ranking) != 1 || ranking[0].TotalCost != 201.20 {
+		t.Fatalf("ranking %+v %v", ranking, err)
+	}
+}

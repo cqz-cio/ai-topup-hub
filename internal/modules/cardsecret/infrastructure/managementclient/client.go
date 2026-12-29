@@ -41,6 +41,8 @@ func FromEnvironment() (contract.Management, error) {
 }
 
 var messages = map[string]string{
+	"STOCK_CONFLICT":          "核验已过期或卡密归属已变化，请重新核验。",
+	"SOURCE_DUPLICATE":        "这张上游卡密已经绑定过本站卡密。",
 	"CARD_INVALID":            "卡密无效，销毁失败：该卡密已使用或上游已失效。",
 	"CARD_REVOKED":            "卡密无效，销毁失败：这张本站卡密已销毁。",
 	"CARD_IN_USE":             "销毁失败：卡密正在充值或已有提交记录，请先核对充值结果，不要据此退款。",
@@ -57,7 +59,7 @@ var messages = map[string]string{
 }
 
 func (c *Client) Call(ctx context.Context, operation string, input contract.ManagementInput, adminID uint) (json.RawMessage, error) {
-	if adminID == 0 || (operation != "cards" && operation != "detail" && operation != "check" && operation != "revoke" && operation != "manual-status") {
+	if adminID == 0 || (operation != "cards" && operation != "detail" && operation != "check" && operation != "revoke" && operation != "manual-status" && operation != "stock-check" && operation != "stock-issue" && operation != "stock-targets") {
 		return nil, errors.New("invalid card management operation")
 	}
 	payload := struct {

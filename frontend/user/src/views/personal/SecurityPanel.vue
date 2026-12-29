@@ -7,6 +7,7 @@
         :icon="ShieldCheck"
       >
         <template #actions>
+          <button type="button" class="text-sm font-semibold underline" @click="userAuthStore.logout('/auth/login', true)">{{ t('walletConfirmation.logoutAll') }}</button>
           <Badge variant="accent" size="sm">{{ t('personalCenter.tabs.security') }}</Badge>
         </template>
       </PanelHeading>

@@ -87,6 +87,7 @@ func (s *Service) ListBatches(productID, skuID uint, page, pageSize int) ([]Card
 	}
 
 	type batchCounter struct {
+		held      int64
 		available int64
 		reserved  int64
 		used      int64
@@ -95,10 +96,12 @@ func (s *Service) ListBatches(productID, skuID uint, page, pageSize int) ([]Card
 	for _, row := range countRows {
 		counter := counterMap[row.BatchID]
 		switch row.Status {
+		case cardsecretdomain.StatusSourceHold:
+			counter.held = row.Total
 		case cardsecretdomain.StatusAvailable:
 			counter.available = row.Total
-		case cardsecretdomain.StatusReserved:
-			counter.reserved = row.Total
+		case cardsecretdomain.StatusReserved, cardsecretdomain.StatusIssuing:
+			counter.reserved += row.Total
 		case cardsecretdomain.StatusUsed:
 			counter.used = row.Total
 		}
@@ -116,7 +119,7 @@ func (s *Service) ListBatches(productID, skuID uint, page, pageSize int) ([]Card
 			BatchNo:        item.BatchNo,
 			Source:         item.Source,
 			Note:           item.Note,
-			TotalCount:     counter.available + counter.reserved + counter.used,
+			TotalCount:     counter.held + counter.available + counter.reserved + counter.used,
 			AvailableCount: counter.available,
 			ReservedCount:  counter.reserved,
 			UsedCount:      counter.used,

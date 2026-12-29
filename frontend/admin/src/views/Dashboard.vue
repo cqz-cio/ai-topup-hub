@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
 import { Button } from '@/components/ui/button'
@@ -10,6 +10,9 @@ import { formatMoney, getLocalizedText } from '@/utils/format'
 import { formatSkuDisplayLabel } from '@/utils/sku'
 import type { AdminDashboardInventoryAlert } from '@/api/types'
 import DashboardOperations from '@/components/admin/DashboardOperations.vue'
+import ProcurementReviewCard from '@/components/admin/ProcurementReviewCard.vue'
+import { useProcurementStats } from '@/composables/useProcurementStats'
+import { useAdminAuthStore } from '@/stores/auth'
 
 interface DashboardAlertItem {
   type: string
@@ -114,6 +117,10 @@ interface DashboardRankings {
 }
 
 const { t, locale } = useI18n()
+const auth = useAdminAuthStore()
+const canViewReviewQueue = computed(() => auth.hasPermission('GET:/admin/procurement-orders') && auth.hasPermission('GET:/admin/procurement-orders/stats'))
+const { data: procurementStats, failed: procurementStatsFailed, reviewCount, load: loadProcurementStats, reset: clearProcurementStats } = useProcurementStats()
+watch(canViewReviewQueue, allowed => allowed ? loadProcurementStats() : clearProcurementStats(), { immediate: true })
 
 const rankingSkuLabel = (item: DashboardProductRanking) =>
   formatSkuDisplayLabel({ sku_code: item.sku_code, spec_values: item.sku_spec_values }, locale.value)
@@ -316,6 +323,7 @@ const handleCustomRangeChange = () => {
 }
 
 const refreshDashboard = () => {
+  if (canViewReviewQueue.value) loadProcurementStats()
   loadDashboard(true)
 }
 
@@ -415,6 +423,8 @@ onMounted(() => {
     <DashboardOperations />
 
     <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4 [&>*]:min-w-0">
+      <ProcurementReviewCard v-if="canViewReviewQueue" dashboard :count="reviewCount"
+        :oldest-at="procurementStats?.oldest_manual_review_at" :failed="procurementStatsFailed" />
       <Card class="min-w-0">
         <CardHeader class="pb-2">
           <CardTitle class="text-xs font-medium text-muted-foreground">{{ t('admin.dashboard.kpi.ordersTotal') }}</CardTitle>

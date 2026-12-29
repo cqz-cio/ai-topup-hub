@@ -2,16 +2,17 @@
   <div class="rounded-2xl border bg-card p-7 shadow-sm">
     <PanelHeading :title="t('personalCenter.wallet.detailTitle')" :icon="ReceiptText">
       <template #actions>
-        <Button type="button" variant="outline" size="sm" @click="$emit('refresh')">
+        <Button type="button" variant="outline" size="sm" :disabled="loading" @click="$emit('refresh')">
           {{ t('orders.filters.refresh') }}
         </Button>
       </template>
     </PanelHeading>
 
+    <p v-if="failed" role="alert" class="text-sm text-destructive">{{ t('walletEarnings.loadFailed') }}</p>
     <div v-if="loading" class="space-y-3">
       <div v-for="idx in 3" :key="idx" class="h-16 animate-pulse rounded-xl border bg-muted"></div>
     </div>
-    <div v-else-if="transactions.length === 0" class="rounded-xl border border-dashed px-4 py-6 text-sm text-muted-foreground">
+    <div v-else-if="!failed && transactions.length === 0" class="rounded-xl border border-dashed px-4 py-6 text-sm text-muted-foreground">
       {{ t('personalCenter.wallet.empty') }}
     </div>
     <div v-else class="overflow-x-auto rounded-xl border">
@@ -76,6 +77,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 
 defineProps<{
   loading: boolean
+  failed?: boolean
   transactions: Array<{
     id: number
     created_at: string

@@ -2,20 +2,24 @@
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { useDebounceFn } from '@vueuse/core'
 import { adminAPI } from '@/api/admin'
 import type { AdminProduct, AdminProductSKU } from '@/api/types'
 import { PackagePlus, Upload } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { getLocalizedText } from '@/utils/format'
 import CardSecretBatchCreateModal from './components/CardSecretBatchCreateModal.vue'
+import MappedStockImport from './components/MappedStockImport.vue'
+import { mappedStockCopy } from '@/i18n/mappedStock'
+import { useAdminAuthStore } from '@/stores/auth'
 import { adminUrl } from '@/utils/adminBase'
 
-const { t } = useI18n()
+const { t,locale } = useI18n()
+const stockLabels=computed(()=>mappedStockCopy(locale.value))
+const mode=ref<'ordinary'|'mapped'>('ordinary')
+const auth=useAdminAuthStore()
+const canMap=computed(()=>auth.hasPermission('POST:/admin/card-secrets/paiplus/stock-check'))
 
-const productKeyword = ref('')
 const productOptions = ref<AdminProduct[]>([])
 const productOptionsLoading = ref(false)
 const selectedProductValue = ref('__all__')
@@ -130,55 +134,30 @@ const syncSkuSelection = () => {
   }
 }
 
+const productListFailed = ref(false)
+const detailFailed = ref(false)
+let detailRevision = 0
+
 const loadProductOptions = async () => {
   productOptionsLoading.value = true
+  productListFailed.value = false
   try {
-    const keyword = String(productKeyword.value || '').trim()
-    const rows: AdminProduct[] = []
+    const options = new Map<number, AdminProduct>()
     let page = 1
-    let totalPage = 1
+    let totalPages = 1
     do {
-      const response = await adminAPI.getProducts({
-        page,
-        page_size: 100,
-        search: keyword || undefined,
-        fulfillment_type: 'auto',
-      })
-      const list = Array.isArray(response.data.data) ? response.data.data : []
-      rows.push(...list.filter((item: AdminProduct) => String(item?.fulfillment_type || '').trim() === 'auto'))
-      totalPage = Number(response.data?.pagination?.total_page || 1)
-      page += 1
-    } while (page <= totalPage && page <= 20)
-
-    const dedup = new Map<number, AdminProduct>()
-    rows.forEach((item: AdminProduct) => {
-      const id = Number(item?.id || 0)
-      if (!Number.isFinite(id) || id <= 0) return
-      if (!dedup.has(id)) dedup.set(id, item)
-    })
-
-    const options = Array.from(dedup.values())
-    if (
-      currentProductId.value &&
-      !options.some((item: AdminProduct) => Number(item?.id || 0) === currentProductId.value)
-    ) {
-      if (productInfo.value && Number(productInfo.value.id || 0) === currentProductId.value) {
-        options.unshift(productInfo.value)
-      } else {
-        options.unshift({
-          id: currentProductId.value,
-          title: {
-            'zh-CN': `#${currentProductId.value}`,
-            'zh-TW': `#${currentProductId.value}`,
-            'en-US': `#${currentProductId.value}`,
-          },
-          fulfillment_type: 'auto',
-        } as unknown as AdminProduct)
+      const response = await adminAPI.getProducts({ page, page_size: 100, is_active: 1, fulfillment_type: 'auto' })
+      const list: AdminProduct[] = response.data.data || []
+      for (const product of list) {
+        if (product.id > 0 && product.is_active && product.fulfillment_type === 'auto') options.set(product.id, product)
       }
-    }
-
-    productOptions.value = options
+      totalPages = Number(response.data.pagination?.total_page || 1)
+      page++
+      if (!list.length) break
+    } while (page <= totalPages)
+    productOptions.value = [...options.values()]
   } catch {
+    productListFailed.value = true
     productOptions.value = []
   } finally {
     productOptionsLoading.value = false
@@ -187,29 +166,25 @@ const loadProductOptions = async () => {
 
 const loadProductInfo = async () => {
   const productId = parseProductId()
-  if (!productId) {
-    productInfo.value = null
-    skuFilterValue.value = '__all__'
-    return
-  }
+  const revision = ++detailRevision
+  detailFailed.value = false
+  productInfo.value = null
+  if (!productId) return
   try {
     const response = await adminAPI.getProduct(productId)
-    productInfo.value = response.data.data
-    if (!productOptions.value.some((item: AdminProduct) => Number(item?.id || 0) === productId)) {
-      productOptions.value.unshift(response.data.data)
+    if (revision !== detailRevision || productId !== parseProductId()) return
+    const product = response.data.data
+    if (!product?.is_active || product.fulfillment_type !== 'auto' || Number(product.id) !== productId) {
+      selectedProductValue.value = '__all__'
+      productOptions.value = productOptions.value.filter(row => row.id !== productId)
+      return
     }
+    productInfo.value = product
     syncSkuSelection()
   } catch {
-    productInfo.value = null
-    skuFilterValue.value = '__all__'
+    if (revision === detailRevision) detailFailed.value = true
   }
 }
-
-const handleSearchProducts = async () => {
-  await loadProductOptions()
-}
-
-const debouncedSearchProducts = useDebounceFn(handleSearchProducts, 300)
 
 const handleProductSelectionChange = async () => {
   skuFilterValue.value = '__all__'
@@ -232,48 +207,37 @@ onMounted(async () => {
     <div class="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
       <div>
         <h1 class="text-2xl font-semibold">{{ t('admin.cardSecretImports.title') }}</h1>
-        <p class="mt-1 text-sm text-muted-foreground">{{ t('admin.cardSecretImports.subtitle') }}</p>
+        <p class="mt-1 text-sm text-muted-foreground">{{ canMap ? stockLabels.subtitle : t('admin.cardSecretImports.subtitle') }}</p>
       </div>
       <Button class="w-full lg:w-auto" variant="outline" as-child>
-        <RouterLink to="/card-secrets">
+        <RouterLink :to="{ path: '/card-secrets', query: { view: 'inventory' } }">
           <Upload class="mr-2 h-4 w-4" />
           {{ t('admin.cardSecretImports.inventoryAction') }}
         </RouterLink>
       </Button>
     </div>
 
+    <div v-if="canMap">
+      <div role="group" :aria-label="t('admin.cardSecretImports.title')" class="inline-flex gap-[3px] rounded-lg bg-muted p-1">
+        <button v-for="tab in (['ordinary','mapped'] as const)" :key="tab" type="button" :aria-pressed="mode===tab" class="rounded-md px-2.5 py-1.5 text-sm font-medium sm:px-[15px]" :class="mode===tab ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground'" @click="mode=tab">{{ tab==='mapped' ? stockLabels.mapping : stockLabels.ordinary }}</button>
+      </div>
+      <MappedStockImport v-if="mode==='mapped'" />
+    </div>
+    <template v-if="!canMap || mode==='ordinary'">
     <div class="rounded-xl border border-border bg-card p-4 shadow-sm">
       <div class="mb-4">
         <h2 class="text-lg font-semibold text-foreground">{{ t('admin.cardSecretImports.selectionTitle') }}</h2>
         <p class="mt-1 text-sm text-muted-foreground">{{ t('admin.cardSecretImports.selectionDescription') }}</p>
       </div>
 
-      <div class="grid grid-cols-1 gap-3 md:grid-cols-12">
-        <div class="flex flex-col gap-2 md:col-span-4 sm:flex-row sm:items-center">
-          <Input
-            v-model="productKeyword"
-            :placeholder="t('admin.cardSecrets.productSearchPlaceholder')"
-            @update:modelValue="debouncedSearchProducts"
-            @keyup.enter="handleSearchProducts"
-          />
-          <Button
-            size="sm"
-            variant="outline"
-            class="h-9 w-full shrink-0 sm:w-auto"
-            :disabled="productOptionsLoading"
-            @click="handleSearchProducts"
-          >
-            {{ productOptionsLoading ? t('admin.common.loading') : t('admin.cardSecrets.searchProducts') }}
-          </Button>
-        </div>
-
-        <div class="md:col-span-4">
-          <Select v-model="selectedProductValue" @update:modelValue="handleProductSelectionChange">
-            <SelectTrigger class="h-10">
-              <SelectValue :placeholder="t('admin.cardSecrets.productSelectPlaceholder')" />
+      <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+        <div>
+          <Select v-model="selectedProductValue" :disabled="productOptionsLoading || !productOptions.length" @update:modelValue="handleProductSelectionChange">
+            <SelectTrigger class="h-10" :aria-label="stockLabels.chooseProduct">
+              <SelectValue :placeholder="stockLabels.chooseProduct" />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="__all__">{{ t('admin.cardSecrets.productAll') }}</SelectItem>
+              <SelectItem value="__all__">{{ stockLabels.chooseProduct }}</SelectItem>
               <SelectItem v-for="product in productOptions" :key="product.id" :value="String(product.id)">
                 {{ buildProductLabel(product) }}
               </SelectItem>
@@ -281,7 +245,7 @@ onMounted(async () => {
           </Select>
         </div>
 
-        <div class="md:col-span-4">
+        <div>
           <Select v-model="skuFilterValue" :disabled="skuFilterDisabled">
             <SelectTrigger class="h-10">
               <SelectValue :placeholder="t('admin.cardSecrets.skuPlaceholder')" />
@@ -297,7 +261,13 @@ onMounted(async () => {
       </div>
 
       <div class="mt-4 space-y-1 text-xs text-muted-foreground">
-        <p>{{ productHint }}</p>
+        <p v-if="productListFailed || detailFailed" role="alert">
+          {{ stockLabels.catalogError }}
+          <Button size="sm" variant="link" @click="productListFailed ? loadProductOptions() : loadProductInfo()">{{ t('admin.common.retry') }}</Button>
+        </p>
+        <p v-else-if="productOptionsLoading">{{ t('admin.common.loading') }}</p>
+        <p v-else-if="!productOptions.length">{{ stockLabels.noProducts }}</p>
+        <p v-else>{{ productHint }}</p>
         <p v-if="productInfoName">
           {{ t('admin.cardSecrets.productNameLabel') }}：
           <a
@@ -327,7 +297,7 @@ onMounted(async () => {
       </div>
     </div>
 
-    <div v-else class="space-y-4">
+    <div v-else-if="productInfo" class="space-y-4">
       <div class="rounded-xl border border-primary/20 bg-primary/5 p-4">
         <div class="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
           <div>
@@ -338,7 +308,7 @@ onMounted(async () => {
             </p>
           </div>
           <Button size="sm" variant="outline" as-child>
-            <RouterLink to="/card-secrets">
+            <RouterLink :to="{ path: '/card-secrets', query: { view: 'inventory' } }">
               {{ t('admin.cardSecretImports.inventoryAction') }}
             </RouterLink>
           </Button>
@@ -363,5 +333,6 @@ onMounted(async () => {
         />
       </div>
     </div>
+    </template>
   </div>
 </template>

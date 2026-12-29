@@ -54,7 +54,9 @@ const pageSizeOptions = [10, 20, 50, 100]
 const userDetailLink = (userId: number) => adminUrl(`/users/${userId}`)
 const resolveResellerUserID = (item: AdminResellerBalanceAccount) => Number(item?.profile?.user_id || item?.profile?.user?.id || 0)
 
+let listSequence = 0
 const fetchRows = async (page = 1, options: ListFetchOptions = {}) => {
+  const request = ++listSequence
   if (!options.preserveRows) loading.value = true
   try {
     const response = await adminAPI.getResellerBalanceAccounts({
@@ -65,12 +67,16 @@ const fetchRows = async (page = 1, options: ListFetchOptions = {}) => {
       user_id: filters.userId || undefined,
       status: normalizeFilterValue(filters.status) || undefined,
     })
+    if (request !== listSequence) return false
     rows.value = response.data.data || []
     pagination.value = response.data.pagination || pagination.value
+    return true
   } catch {
+    if (request !== listSequence) return false
     if (!options.preserveRows) rows.value = []
+    return false
   } finally {
-    if (!options.preserveRows) loading.value = false
+    if (request === listSequence) loading.value = false
   }
 }
 

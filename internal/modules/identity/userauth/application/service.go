@@ -3,9 +3,10 @@ package application
 import (
 	"context"
 	"crypto/rand"
-	"crypto/subtle"
 	"errors"
 	"fmt"
+	"github.com/dujiao-next/internal/accountguard"
+	"github.com/dujiao-next/internal/modules/identity/emailverification/digest"
 	"math/big"
 	"net/mail"
 	"strings"
@@ -231,6 +232,12 @@ func (s *Service) SendVerifyCode(ctx context.Context, email, purpose, locale str
 		if user == nil {
 			return ErrNotFound
 		}
+		if user.Status == constants.UserStatusDisabled {
+			return ErrNotFound
+		}
+		if err := accountguard.Current().AllowReset(user.ID, normalized, user.TOTPEnabledAt != nil); err != nil {
+			return err
+		}
 		if strings.TrimSpace(user.Locale) != "" {
 			locale = user.Locale
 		}
@@ -344,6 +351,9 @@ func (s *Service) LoginStep1(email, password string, rememberMe bool) (*UserLogi
 		return nil, ErrInvalidCredentials
 	}
 
+	if err := accountguard.Current().LoginAllowed(user.ID, normalized, user.TOTPEnabledAt != nil); err != nil {
+		return nil, err
+	}
 	if user.TOTPEnabledAt != nil {
 		challenge, jti, expiresAt, err := s.IssueUserChallengeToken(user.ID, rememberMe)
 		if err != nil {
@@ -440,6 +450,12 @@ func (s *Service) ParseUserChallengeToken(tokenString string) (*UserChallengeCla
 	if claims.Purpose != challenge.PurposeTwoFactor || claims.Typ != jwttoken.TypeTwoFactorChallenge {
 		return nil, errors.New("invalid challenge purpose")
 	}
+	if accountguard.Current() != nil {
+		u, e := s.userRepo.GetByID(claims.UserID)
+		if e != nil || u == nil || u.Status != constants.UserStatusActive || u.TOTPEnabledAt == nil || claims.IssuedAt == nil || (u.TokenInvalidBefore != nil && claims.IssuedAt.Unix() <= u.TokenInvalidBefore.Unix()) {
+			return nil, errors.New("stale challenge")
+		}
+	}
 	return claims, nil
 }
 
@@ -487,11 +503,23 @@ func (s *Service) verifyCode(email, purpose, code string) (*emailverificationdom
 	}
 
 	maxAttempts := resolveMaxAttempts(s.cfg.Email.VerifyCode)
+	if purpose == constants.VerifyPurposeReset {
+		if maxAttempts <= 0 || maxAttempts > 5 {
+			maxAttempts = 5
+		}
+		if !now.Before(record.SentAt.Add(5 * time.Minute)) {
+			return nil, ErrVerifyCodeExpired
+		}
+	}
 	if maxAttempts > 0 && record.AttemptCount >= maxAttempts {
 		return nil, ErrVerifyCodeAttemptsExceeded
 	}
 
-	matches := subtle.ConstantTimeCompare([]byte(strings.TrimSpace(record.Code)), []byte(strings.TrimSpace(code))) == 1
+	key, keyErr := digest.Key(s.cfg.Security.VerificationHMACKey)
+	if keyErr != nil {
+		return nil, ErrVerificationUnavailable
+	}
+	matches := digest.Matches(key, email+"\x00"+purpose, record.Code, code)
 	accepted, err := s.codeRepo.ApplyVerificationAttempt(record.ID, matches, now, maxAttempts)
 	if err != nil {
 		return nil, err
@@ -527,13 +555,24 @@ func (s *Service) sendVerifyCode(ctx context.Context, email, purpose, locale str
 		}
 	}
 
+	key, keyErr := digest.Key(s.cfg.Security.VerificationHMACKey)
+	if keyErr != nil {
+		return ErrVerificationUnavailable
+	}
+	sealed, err := digest.Seal(key, email+"\x00"+strings.ToLower(purpose), code)
+	if err != nil {
+		return err
+	}
 	record := &emailverificationdomain.Code{
 		Email:     email,
 		Purpose:   strings.ToLower(purpose),
-		Code:      code,
+		Code:      sealed,
 		ExpiresAt: now.Add(time.Duration(resolveExpireMinutes(s.cfg.Email.VerifyCode)) * time.Minute),
 		SentAt:    now,
 		CreatedAt: now,
+	}
+	if purpose == constants.VerifyPurposeReset && record.ExpiresAt.After(now.Add(5*time.Minute)) {
+		record.ExpiresAt = now.Add(5 * time.Minute)
 	}
 	if err := s.reserveVerificationMail(ctx, email); err != nil {
 		return err

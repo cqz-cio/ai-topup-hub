@@ -42,7 +42,13 @@ type UserPriceRepository interface {
 	ListByUser(userID uint) ([]memberleveldomain.UserPrice, error)
 	// Read SKU override and product fallback in the same database snapshot.
 	GetByUserProductSKU(userID, productID, skuID uint) (*memberleveldomain.UserPrice, error)
-	ReplaceByUser(userID uint, prices []memberleveldomain.UserPrice) error
+	UpdatePricing(userID uint, update UserPricingUpdate) error
+}
+
+// Omitted fields are preserved. An explicit empty price list clears all prices.
+type UserPricingUpdate struct {
+	Prices          *[]memberleveldomain.UserPrice
+	AlipayFeeRateBP *int
 }
 
 // UserRepository is the member-level consumer's minimal user persistence port.

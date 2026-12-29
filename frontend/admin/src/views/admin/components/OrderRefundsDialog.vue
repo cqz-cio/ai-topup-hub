@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useAdminAuthStore } from '@/stores/auth'
 import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
@@ -66,55 +67,75 @@ const handleCopyOrderNo = async (orderNo: string) => {
   } catch {}
 }
 
-const fetchRefundDetail = async (refundId: number) => {
+const auth = useAdminAuthStore()
+const mayEditFee = () => auth.hasPermission('PATCH:/admin/order-refunds/:id/payment-fee')
+let detailVersion = 0
+const isCurrent = (version: number, id: number) =>
+  version === detailVersion && props.modelValue && props.refundId === id
+
+const fetchRefundDetail = async (refundId: number, version: number) => {
   detailLoading.value = true
   detailError.value = ''
   detailRefund.value = null
   try {
     const response = await adminAPI.getOrderRefund(refundId)
+    if (!isCurrent(version, refundId)) return
+    if (response.data.data?.id !== refundId) {
+      detailError.value = t('admin.orderRefunds.detailFetchFailed')
+      return
+    }
     detailRefund.value = response.data.data
     paymentFeeRefunded.value = Boolean(detailRefund.value?.payment_fee_refunded)
   } catch (err: any) {
+    if (!isCurrent(version, refundId)) return
     detailError.value = err?.message || t('admin.orderRefunds.detailFetchFailed')
   } finally {
-    detailLoading.value = false
+    if (isCurrent(version, refundId)) detailLoading.value = false
   }
 }
 
 const updatePaymentFeeRefunded = async () => {
-  if (!detailRefund.value || detailRefund.value.type !== 'manual') return
+  const id = detailRefund.value?.id
+  const version = detailVersion
+  if (!id || !isCurrent(version, id) || detailLoading.value || paymentFeeUpdating.value ||
+      !mayEditFee() || detailRefund.value?.type !== 'manual') return
   paymentFeeUpdating.value = true
   paymentFeeUpdateError.value = ''
   paymentFeeUpdateSuccess.value = ''
   try {
-    const response = await adminAPI.updateOrderRefundPaymentFee(detailRefund.value.id, {
+    const response = await adminAPI.updateOrderRefundPaymentFee(id, {
       payment_fee_refunded: paymentFeeRefunded.value,
     })
+    if (!isCurrent(version, id)) return
+    if (response.data.data?.id !== id) {
+      paymentFeeUpdateError.value = t('admin.orderRefunds.paymentFeeUpdateFailed')
+      return
+    }
     detailRefund.value = response.data.data
     paymentFeeRefunded.value = Boolean(detailRefund.value?.payment_fee_refunded)
     paymentFeeUpdateSuccess.value = t('admin.orderRefunds.paymentFeeUpdateSuccess')
     emit('updated')
   } catch (err: any) {
+    if (!isCurrent(version, id)) return
     paymentFeeUpdateError.value = err?.message || t('admin.orderRefunds.paymentFeeUpdateFailed')
   } finally {
-    paymentFeeUpdating.value = false
+    if (isCurrent(version, id)) paymentFeeUpdating.value = false
   }
 }
 
 watch(
   [() => props.modelValue, () => props.refundId],
   ([open, refundId]) => {
-    if (!open) {
-      resetDetail()
-      return
-    }
+    ++detailVersion
+    resetDetail()
+    if (!open) return
     if (!refundId || refundId <= 0) {
       detailError.value = t('admin.orderRefunds.detailFetchFailed')
       detailRefund.value = null
       detailLoading.value = false
       return
     }
-    void fetchRefundDetail(refundId)
+    void fetchRefundDetail(refundId, detailVersion)
   },
   { immediate: true }
 )
@@ -204,7 +225,7 @@ watch(
               <CardContent class="space-y-3 p-4">
                 <div class="text-xs text-muted-foreground">{{ t('admin.orderRefunds.detailPaymentFeeRefund') }}</div>
                 <label v-if="detailRefund.type === 'manual'" class="flex cursor-pointer items-start gap-2">
-                  <Checkbox v-model="paymentFeeRefunded" class="mt-0.5" :disabled="paymentFeeUpdating" />
+                  <Checkbox v-model="paymentFeeRefunded" class="mt-0.5" :disabled="!mayEditFee() || paymentFeeUpdating" />
                   <span>
                     <span class="block text-sm font-medium text-foreground">{{ t('admin.orderRefunds.paymentFeeRefunded') }}</span>
                     <span class="mt-0.5 block text-xs text-muted-foreground">{{ t('admin.orderRefunds.paymentFeeRefundedHint') }}</span>
@@ -218,7 +239,7 @@ watch(
                 <Button
                   v-if="detailRefund.type === 'manual'"
                   size="sm"
-                  :disabled="paymentFeeUpdating || paymentFeeRefunded === detailRefund.payment_fee_refunded"
+                  :disabled="!mayEditFee() || paymentFeeUpdating || paymentFeeRefunded === detailRefund.payment_fee_refunded"
                   @click="updatePaymentFeeRefunded"
                 >
                   {{ paymentFeeUpdating ? t('admin.orderRefunds.paymentFeeUpdating') : t('admin.orderRefunds.paymentFeeUpdate') }}

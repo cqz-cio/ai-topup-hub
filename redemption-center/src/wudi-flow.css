@@ -219,3 +219,7 @@
     font-size: 12px;
   }
 }
+/* Keep all six tool entries accessible within the narrow mobile viewport. */
+@media (max-width: 720px) {
+  .layout-sidebar .tool-nav { overflow-x: auto; }
+}

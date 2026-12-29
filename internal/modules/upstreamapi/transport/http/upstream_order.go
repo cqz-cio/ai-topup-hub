@@ -144,6 +144,7 @@ func (h *Handler) CreateOrder(c *gin.Context) {
 
 	// 自动使用钱包余额支付（上游 API 订单默认钱包扣款）
 	payResult, payErr := h.Payments.CreatePayment(CreatePaymentInput{
+		UserID: userID, CredentialID: credentialID,
 		OrderID:    order.ID,
 		UseBalance: true,
 		ClientIP:   c.ClientIP(),

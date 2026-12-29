@@ -15,7 +15,7 @@ type Repository interface {
 	// UpdateStatusIfCurrent prevents stale workers from reopening a claimed purchase.
 	UpdateStatusIfCurrent(id uint, current, status string, updates map[string]interface{}) (bool, error)
 	List(filter ListFilter) ([]procurementdomain.Order, int64, error)
-	StatsByStatus(filter ListFilter) (map[string]int64, error)
+	StatsByStatus(filter ListFilter) (StatusStats, error)
 	ListByConnectionAndTimeRange(connectionID uint, start, end time.Time) ([]procurementdomain.Order, error)
 }
 
@@ -24,10 +24,11 @@ type SubmissionClaimer interface {
 	ClaimSubmission(id uint) (bool, error)
 }
 
-// DeliveryRecorder saves the first supplier response before contacting an
-// issuer. Conflicting callbacks cannot overwrite the recovery copy.
+// DeliveryRecorder saves the first supplier response and claims issuance before
+// contacting the issuer. A positive claim must be released by the same caller.
 type DeliveryRecorder interface {
-	PreserveDelivery(id uint, current, payload, bindingState string) (bool, error)
+	PreserveDelivery(id uint, current, payload, bindingState string) (int64, error)
+	ReleaseDeliveryClaim(id uint, claim int64) error
 }
 
 // RecoveryReader locates durable paid orders and work lost during queue outages.

@@ -3,6 +3,7 @@ package adminauthhttp
 import (
 	"context"
 	"errors"
+	"github.com/dujiao-next/internal/accountguard"
 	"time"
 
 	ginutil "github.com/dujiao-next/internal/platform/http/ginutil"
@@ -216,6 +217,10 @@ type Disable2FARequest struct {
 
 // Disable2FA 关闭 2FA。
 func (h *Admin2FAHandler) Disable2FA(c *gin.Context) {
+	if accountguard.AdminRequired() {
+		response.Forbidden(c, "管理员必须保留两步验证")
+		return
+	}
 	adminID, ok := ginutil.GetAdminID(c)
 	if !ok {
 		return

@@ -10,6 +10,9 @@ import (
 
 // OrderItem 订单项表
 type OrderItem struct {
+	MappedStock bool `gorm:"not null;default:false" json:"-"`
+	money.SupplierCost
+	CostTotal                    *money.Amount     `gorm:"type:decimal(20,2)" json:"cost_total,omitempty"` // 整行人民币成本，按成交总额舍入一次。
 	AffiliateOriginalPrice       bool              `gorm:"not null;default:false" json:"-"`
 	AffiliateProductEnabled      bool              `gorm:"not null;default:false" json:"-"`
 	ID                           uint              `gorm:"primarykey" json:"id"`                                                   // 主键

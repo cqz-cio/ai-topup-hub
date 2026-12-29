@@ -21,6 +21,7 @@ type BatchStatusCount struct {
 
 // SKUStockCount 是按商品、SKU 和状态聚合的库存数量。
 type SKUStockCount struct {
+	Mapped    bool   `gorm:"column:mapped"`
 	ProductID uint   `gorm:"column:product_id"`
 	SKUID     uint   `gorm:"column:sku_id"`
 	Status    string `gorm:"column:status"`

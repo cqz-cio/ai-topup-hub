@@ -33,20 +33,24 @@ func (s *Service) ReapplyMarkup(connectionID uint) (int, error) {
 		}
 
 		for _, sm := range skuMappings {
-			newLocalPrice := CalculateLocalPrice(sm.UpstreamPrice.Decimal, conn.ExchangeRate, conn.PriceMarkupPercent, conn.PriceRoundingMode)
 			localSKU, err := s.skus.GetByID(sm.LocalSKUID)
 			if err != nil || localSKU == nil {
 				continue
 			}
-			localSKU.PriceAmount = money.FromDecimal(newLocalPrice.Round(2))
-			localSKU.CostPriceAmount = money.FromDecimal(convertCurrency(sm.UpstreamPrice.Decimal, conn.ExchangeRate).Round(2)) // 成本价 = 上游价格 × 汇率（本地币种）
+			rate := conn.ExchangeRate
+			if localSKU.SupplierCNYRate.IsPositive() {
+				rate = localSKU.SupplierCNYRate
+				localSKU.SupplierUnitCost = sm.UpstreamPrice
+			}
+			localSKU.PriceAmount = money.FromDecimal(CalculateLocalPrice(sm.UpstreamPrice.Decimal, rate, conn.PriceMarkupPercent, conn.PriceRoundingMode))
+			localSKU.CostPriceAmount = money.FromDecimal(convertCurrency(sm.UpstreamPrice.Decimal, rate))
 			_ = s.skus.Update(localSKU)
 		}
 
 		// 更新 Product.PriceAmount
 		localProduct, err := s.products.GetByID(strconv.FormatUint(uint64(mapping.LocalProductID), 10))
 		if err == nil && localProduct != nil {
-			s.recalcProductPrice(localProduct)
+			s.recalcProductPrice(localProduct, true)
 			updated++
 		}
 	}
@@ -55,7 +59,7 @@ func (s *Service) ReapplyMarkup(connectionID uint) (int, error) {
 }
 
 // recalcProductPrice 重新计算商品基准价格和成本价为最低活跃 SKU 价格
-func (s *Service) recalcProductPrice(product *productdomain.Product) {
+func (s *Service) recalcProductPrice(product *productdomain.Product, updateSellingPrice bool) {
 	allSKUs, err := s.skus.ListByProduct(product.ID, true)
 	if err != nil || len(allSKUs) == 0 {
 		return
@@ -69,6 +73,10 @@ func (s *Service) recalcProductPrice(product *productdomain.Product) {
 		if sku.CostPriceAmount.Decimal.LessThan(minCostPrice) {
 			minCostPrice = sku.CostPriceAmount.Decimal
 		}
+	}
+	if !updateSellingPrice {
+		_ = s.products.QuickUpdate(strconv.FormatUint(uint64(product.ID), 10), map[string]interface{}{"cost_price_amount": money.FromDecimal(minCostPrice)})
+		return
 	}
 	product.PriceAmount = money.FromDecimal(minPrice.Round(2))
 	product.CostPriceAmount = money.FromDecimal(minCostPrice.Round(2))

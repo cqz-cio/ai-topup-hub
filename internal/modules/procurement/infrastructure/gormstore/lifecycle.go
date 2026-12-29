@@ -94,11 +94,18 @@ func (l *Lifecycle) CreateUpstreamFulfillment(orderID uint, fulfillment *procure
 		deliveredAt = &now
 	}
 	return l.db.Transaction(func(tx *gorm.DB) error {
+		var order lifecycleOrderRecord
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").First(&order, orderID).Error; err != nil {
+			return err
+		}
 		var existing lifecycleFulfillmentRecord
 		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("order_id = ?", orderID).
 			First(&existing).Error
 		if err == nil {
+			if existing.Type == constants.FulfillmentTypeManual {
+				return procurementcontract.ErrAlreadyDeliveredManually
+			}
 			return nil
 		}
 		if !errors.Is(err, gorm.ErrRecordNotFound) {

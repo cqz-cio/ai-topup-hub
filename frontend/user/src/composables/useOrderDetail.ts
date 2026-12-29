@@ -91,7 +91,11 @@ export function useOrderDetail() {
   const debouncedLoadOrder = debounceAsync(loadOrder, 300)
 
   const cancelOrder = async () => {
-    if (!order.value) return
+    const target = order.value?.order_no
+    const token = authStore.token
+    const valid = () => !disposed && token === authStore.token && route.name === 'order-detail'
+      && order.value?.order_no === target && route.params.order_no === target
+    if (!target || !valid()) return
     const confirmed = await showConfirm({
       title: t('orderDetail.cancel'),
       message: t('orderDetail.cancelConfirm'),
@@ -99,10 +103,10 @@ export function useOrderDetail() {
       cancelText: t('common.cancel'),
       variant: 'danger',
     })
-    if (!confirmed) return
+    if (!confirmed || !valid()) return
     try {
-      await userOrderAPI.cancel(order.value.order_no)
-      await debouncedLoadOrder()
+      await userOrderAPI.cancel(target)
+      if (valid()) await debouncedLoadOrder()
     } catch {
       toast.error(t('orderDetail.cancelFailed'))
     }

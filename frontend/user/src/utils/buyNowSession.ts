@@ -29,7 +29,7 @@ function selectedItem(value: unknown): CartItem | null {
   const target = item as unknown as Record<string, unknown>
   for (const key of ['skuId', 'skuManualStockTotal', 'skuManualStockLocked', 'skuManualStockSold',
     'skuAutoStockAvailable', 'skuUpstreamStock', 'skuStockRangeMin', 'skuStockRangeMax',
-    'pricingUserId', 'memberLevelId', 'minPurchaseQuantity', 'maxPurchaseQuantity']) {
+    'offerUntil', 'pricingUserId', 'memberLevelId', 'minPurchaseQuantity', 'maxPurchaseQuantity']) {
     if (typeof row[key] === 'number' && Number.isFinite(row[key])) target[key] = row[key]
   }
   for (const key of ['skuCode', 'skuStockStatus', 'skuStockDisplayMode', 'skuStockDisplay',
@@ -37,7 +37,7 @@ function selectedItem(value: unknown): CartItem | null {
     'memberDiscountRate', 'image', 'purchaseType', 'fulfillmentType']) {
     if (typeof row[key] === 'string') target[key] = row[key]
   }
-  for (const key of ['skuStockQuantityHidden', 'skuStockEnforced']) {
+  for (const key of ['skuStockQuantityHidden', 'skuStockEnforced', 'priceUnavailable']) {
     if (typeof row[key] === 'boolean') target[key] = row[key]
   }
   for (const key of ['skuSpecValues', 'manualFormSchema']) {

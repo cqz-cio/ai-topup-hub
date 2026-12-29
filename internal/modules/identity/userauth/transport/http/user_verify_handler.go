@@ -3,6 +3,7 @@ package userauthhttp
 import (
 	"context"
 	"errors"
+	"github.com/dujiao-next/internal/accountguard"
 	"net/http"
 	"strconv"
 	"strings"
@@ -42,19 +43,20 @@ type UserVerifyAuth interface {
 
 // UserVerifyHandler 处理公开的发送邮箱验证码 HTTP 请求。
 type UserVerifyHandler struct {
+	recovery RecoveryChecks
 	settings UserVerifySettings
 	captcha  CaptchaVerifier
 	auth     UserVerifyAuth
 }
 
-func NewUserVerifyHandler(settings UserVerifySettings, captcha CaptchaVerifier, auth UserVerifyAuth) *UserVerifyHandler {
+func NewUserVerifyHandler(settings UserVerifySettings, captcha CaptchaVerifier, auth UserVerifyAuth, guard RecoveryGuard) *UserVerifyHandler {
 	if settings == nil {
 		panic("user verify handler: settings is nil")
 	}
 	if auth == nil {
 		panic("user verify handler: auth is nil")
 	}
-	return &UserVerifyHandler{settings: settings, captcha: captcha, auth: auth}
+	return &UserVerifyHandler{settings: settings, captcha: captcha, auth: auth, recovery: RecoveryChecks{captcha, guard}}
 }
 
 // UserSendVerifyCodeRequest 发送验证码请求。
@@ -100,15 +102,14 @@ func (h *UserVerifyHandler) SendUserVerifyCode(c *gin.Context) {
 		}
 	}
 
-	captchaScene := ""
-	switch purpose {
-	case constants.VerifyPurposeRegister:
-		captchaScene = constants.CaptchaSceneRegisterSendCode
-	case constants.VerifyPurposeReset:
-		captchaScene = constants.CaptchaSceneResetSendCode
+	if purpose == constants.VerifyPurposeReset {
+		if h.recovery.begin(c, req.Email, req.CaptchaPayload, false) {
+			h.recoveryMail(c, req.Email, i18n.ResolveLocale(c))
+		}
+		return
 	}
-	if captchaScene != "" && h.captcha != nil {
-		if captchaErr := h.captcha.Verify(captchaScene, req.CaptchaPayload, c.ClientIP()); captchaErr != nil {
+	if h.captcha != nil {
+		if captchaErr := h.captcha.Verify(constants.CaptchaSceneRegisterSendCode, req.CaptchaPayload, c.ClientIP()); captchaErr != nil {
 			respondCaptchaError(c, captchaErr)
 			return
 		}
@@ -116,6 +117,9 @@ func (h *UserVerifyHandler) SendUserVerifyCode(c *gin.Context) {
 
 	locale := i18n.ResolveLocale(c)
 	if err := h.auth.SendVerifyCode(c.Request.Context(), req.Email, purpose, locale); err != nil {
+		if accountguard.Error(c, err) {
+			return
+		}
 		switch {
 		case errors.Is(err, ErrInvalidEmail):
 			ginutil.RespondError(c, response.CodeBadRequest, "error.email_invalid", nil)

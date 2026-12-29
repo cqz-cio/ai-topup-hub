@@ -48,8 +48,16 @@ func (s *Service) ExportCardSecrets(ids []uint, batchID uint, filter ListCardSec
 	if len(items) == 0 {
 		return nil, "", ErrNotFound
 	}
+	for _, row := range items {
+		if row.MappedCardID != nil {
+			return nil, "", ErrMappedStockExport
+		}
+	}
 	return buildCardSecretExportContent(items, normalizedFormat)
 }
+
+var ErrMappedStockExport = errors.New("映射库存的完整本站卡密在已付款订单中交付。")
+var ErrMappedStockEdit = errors.New("此选择包含映射卡密，其库存状态由订单管理。")
 
 // ExportAvailableCardSecrets 从可用库存中导出指定数量卡密，并在同一事务内标记已用或删除。
 func (s *Service) ExportAvailableCardSecrets(input ExportAvailableCardSecretInput) (*ExportAvailableCardSecretResult, error) {

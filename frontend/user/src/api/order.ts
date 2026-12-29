@@ -93,6 +93,8 @@ export const guestOrderAPI = {
 }
 
 export const paymentAPI = {
+    startConfirmation: (ticket: string) => userApi.post('/wallet/spend-confirmation/start', { ticket }, { silentBusinessError: true }),
+    verifyConfirmation: (ticket: string, id: number, code: string) => userApi.post('/wallet/spend-confirmation/verify', { ticket, id, code }, { silentBusinessError: true }),
     balanceNotice: (params: any) => userApi.get('/payments/balance-notice', { params, silentBusinessError: true }),
     create: (data: CreatePaymentPayload) => userApi.post('/payments', data),
     capture: (id: number) => userApi.post(`/payments/${id}/capture`),

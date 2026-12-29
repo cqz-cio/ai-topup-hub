@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import OrderDeliveryAccess from './components/OrderDeliveryAccess.vue'
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { useAdminAuthStore } from '@/stores/auth'
+import { useProcurementStats } from '@/composables/useProcurementStats'
+import ProcurementReviewCard from '@/components/admin/ProcurementReviewCard.vue'
 import { useI18n } from 'vue-i18n'
 import { useDebounceFn } from '@vueuse/core'
 import { adminAPI } from '@/api/admin'
@@ -9,7 +13,7 @@ import { getLocalizedText, formatMoney, hasPositiveAmount, toRFC3339 } from '@/u
 import { orderStatusLabel } from '@/utils/status'
 import TableSkeleton from '@/components/TableSkeleton.vue'
 import ListPagination from '@/components/ListPagination.vue'
-import { useListRefresh, type ListFetchOptions } from '@/composables/useListRefresh'
+import type { ListFetchOptions } from '@/composables/useListRefresh'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Dialog, DialogScrollContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -22,6 +26,7 @@ interface LocalOrderItem {
   sku_snapshot?: { sku_code?: string }
   quantity: number | string
   cost_price?: number | string
+  cost_total?: number | string | null
   total_amount: number | string
 }
 
@@ -49,8 +54,13 @@ type ProcurementOrderWithRelations = AdminProcurementOrder & {
 }
 
 const { t } = useI18n()
+const route = useRoute(), router = useRouter()
+const auth = useAdminAuthStore()
+const canReadStats = computed(() => auth.hasPermission('GET:/admin/procurement-orders/stats'))
 const loading = ref(true)
-const { refreshing, refreshList } = useListRefresh()
+const listError = ref(false)
+let listRequest = 0
+const refreshing = ref(false)
 const orders = ref<ProcurementOrderWithRelations[]>([])
 const connections = ref<AdminSiteConnection[]>([])
 const pagination = reactive({
@@ -71,6 +81,7 @@ const filters = reactive({
 const showDetail = ref(false)
 const detailOrder = ref<ProcurementOrderWithRelations | null>(null)
 const detailLoading = ref(false)
+let detailRequest = 0
 const retryingId = ref<number | null>(null)
 const cancelingId = ref<number | null>(null)
 
@@ -85,18 +96,21 @@ const statusOptions = [
   { value: 'failed', key: 'procurement.status.failed' },
   { value: 'partially_refunded', key: 'procurement.status.partially_refunded' },
   { value: 'fulfilled', key: 'procurement.status.fulfilled' },
+  { value: 'manual_delivered', key: 'procurement.status.manual_delivered' },
   { value: 'refunded', key: 'procurement.status.refunded' },
   { value: 'canceled', key: 'procurement.status.canceled' },
 ]
 
-// Stats（来自后端聚合接口，基于全量数据，与 status 筛选解耦）
-const stats = reactive({
-  total: 0,
-  pending: 0,
-  failed: 0,
-  rejected: 0,
-  fulfilled: 0,
-  other: 0, // 其他状态合计（accepted/submitted/canceled/refunded 等中间态），保证四细分卡 + other = total
+function routeStatus(raw: unknown) {
+  return typeof raw === 'string' && statusOptions.some(o => o.value === raw) ? raw : '__all__'
+}
+filters.status = routeStatus(route.query.status)
+const { data: rawStats, failed: statsFailed, reviewCount, load: loadStats, reset: clearStats } = useProcurementStats()
+const stats = computed(() => {
+  const data = rawStats.value
+  if (!data) return { total:'—', pending:'—', failed:'—', rejected:'—', fulfilled:'—', other:'—' }
+  const { pending=0, failed=0, rejected=0, fulfilled=0, manual_review=0 } = data.by_status
+  return { total:data.total, pending, failed, rejected, fulfilled, other:Math.max(0,data.total-pending-failed-rejected-fulfilled-manual_review) }
 })
 
 const buildStatsParams = () => {
@@ -111,26 +125,8 @@ const buildStatsParams = () => {
   return params
 }
 
-const fetchStats = async () => {
-  try {
-    const res = await adminAPI.getProcurementOrderStats(buildStatsParams())
-    const data = res.data?.data ?? {}
-    const byStatus = (data.by_status ?? {}) as Record<string, number>
-    const total = Number(data.total ?? 0)
-    const pending = Number(byStatus.pending ?? 0)
-    const failed = Number(byStatus.failed ?? 0)
-    const rejected = Number(byStatus.rejected ?? 0)
-    const fulfilled = Number(byStatus.fulfilled ?? 0)
-    stats.total = total
-    stats.pending = pending
-    stats.failed = failed
-    stats.rejected = rejected
-    stats.fulfilled = fulfilled
-    stats.other = Math.max(0, total - pending - failed - rejected - fulfilled)
-  } catch {
-    // 失败时保留旧值，避免与 list 已有数据冲突；list 失败会自带提示
-  }
-}
+const fetchStats = () => canReadStats.value ? loadStats(buildStatsParams()) : clearStats()
+watch(canReadStats, fetchStats)
 
 const fetchConnections = async () => {
   try {
@@ -140,22 +136,22 @@ const fetchConnections = async () => {
 }
 
 const fetchOrders = async (page = 1, options: ListFetchOptions = {}) => {
-  if (!options.preserveRows) loading.value = true
+  const current = ++listRequest
+  listError.value = false
+  if (!options.preserveRows) {
+    loading.value = true
+    orders.value = []
+  }
   try {
     const params: Record<string, unknown> = {
+      ...buildStatsParams(),
       page,
       page_size: pagination.page_size,
     }
     if (filters.status && filters.status !== '__all__') params.status = filters.status
-    if (filters.connection_id && filters.connection_id !== '__all__') params.connection_id = filters.connection_id
-    if (filters.order_no) params.order_no = filters.order_no
-    if (filters.upstream_order_no) params.upstream_order_no = filters.upstream_order_no
-    const createdFrom = toRFC3339(filters.created_from)
-    if (createdFrom) params.created_from = createdFrom
-    const createdTo = toRFC3339(filters.created_to)
-    if (createdTo) params.created_to = createdTo
 
     const res = await adminAPI.getProcurementOrders(params)
+    if (current !== listRequest) return
     orders.value = (res.data.data as ProcurementOrderWithRelations[]) || []
     const p = res.data.pagination
     if (p) {
@@ -165,9 +161,11 @@ const fetchOrders = async (page = 1, options: ListFetchOptions = {}) => {
       pagination.total_page = p.total_page
     }
   } catch {
+    if (current !== listRequest) return
+    listError.value = true
     if (!options.preserveRows) orders.value = []
   } finally {
-    if (!options.preserveRows) loading.value = false
+    if (current === listRequest) loading.value = false
   }
 }
 
@@ -185,36 +183,50 @@ const changePageSize = (size: number) => {
 }
 
 const handleSearch = () => {
-  fetchOrders(1, { preserveRows: true })
+  fetchOrders(1)
   fetchStats()
 }
 const debouncedSearch = useDebounceFn(handleSearch, 300)
 
-const selectStatusFilter = (status: string) => {
-  if (filters.status === status) {
-    filters.status = '__all__'
-  } else {
-    filters.status = status
-  }
-  fetchOrders(1, { preserveRows: true })
+function setStatusFilter(raw: unknown) {
+  const status = routeStatus(raw)
+  if (filters.status === status) return
+  filters.status = status
+  const query = { ...route.query }
+  if (status === '__all__') delete query.status
+  else query.status = status
+  void router.replace({ query })
+  fetchOrders(1)
 }
+const selectStatusFilter = (status: string) => setStatusFilter(filters.status === status ? '__all__' : status)
+watch(() => route.query.status, raw => {
+  const status = routeStatus(raw)
+  if (filters.status !== status) { filters.status = status; fetchOrders(1) }
+})
 
-const refresh = () => {
-  refreshList(() => fetchOrders(pagination.page, { preserveRows: true }))
+const refresh = async () => {
+  if (refreshing.value) return
+  refreshing.value = true
+  try {
+    await Promise.all([fetchOrders(pagination.page, { preserveRows: true }), fetchStats()])
+    if (!listError.value && !statsFailed.value) notifySuccess(t('admin.common.refreshSuccess'))
+  } finally { refreshing.value = false }
 }
 
 const openDetail = async (order: ProcurementOrderWithRelations) => {
+  const request = ++detailRequest
   detailLoading.value = true
   showDetail.value = true
   detailOrder.value = order
   try {
     const res = await adminAPI.getProcurementOrder(order.id)
-    detailOrder.value = (res.data.data as ProcurementOrderWithRelations) || order
-  } catch { /* keep original */ }
-  detailLoading.value = false
+    if (request === detailRequest) detailOrder.value = (res.data.data as ProcurementOrderWithRelations) || order
+  } catch { /* keep the selected row */ }
+  finally { if (request === detailRequest) detailLoading.value = false }
 }
 
 const closeDetail = () => {
+  ++detailRequest
   showDetail.value = false
   detailOrder.value = null
 }
@@ -230,6 +242,7 @@ const handleRetry = async (order: ProcurementOrderWithRelations) => {
     await adminAPI.retryProcurementOrder(order.id)
     notifySuccess(t('procurement.actions.retrySuccess'))
     fetchOrders(pagination.page)
+    fetchStats()
     if (showDetail.value && detailOrder.value?.id === order.id) {
       openDetail(order)
     }
@@ -252,6 +265,7 @@ const handleCancel = async (order: ProcurementOrderWithRelations) => {
     await adminAPI.cancelProcurementOrder(order.id)
     notifySuccess(t('procurement.actions.cancelSuccess'))
     fetchOrders(pagination.page)
+    fetchStats()
     if (showDetail.value && detailOrder.value?.id === order.id) {
       openDetail(order)
     }
@@ -270,6 +284,7 @@ const statusBadgeClass = (status: string) => {
     case 'rejected': return 'text-red-700 border-red-200 bg-red-50'
     case 'failed': return 'text-red-700 border-red-200 bg-red-50'
     case 'partially_refunded': return 'text-orange-700 border-orange-200 bg-orange-50'
+    case 'manual_delivered':
     case 'fulfilled': return 'text-emerald-700 border-emerald-200 bg-emerald-50'
     case 'completed': return 'text-emerald-700 border-emerald-200 bg-emerald-50'
     case 'refunded': return 'text-blue-700 border-blue-200 bg-blue-50'
@@ -322,6 +337,7 @@ const getOrderTitle = (order: ProcurementOrderWithRelations) => {
 }
 
 const getExchangeRate = (order: ProcurementOrderWithRelations) => {
+  if (Number(order.cny_rate) > 0) return Number(order.cny_rate)
   const rate = order.connection?.exchange_rate
   return rate && rate > 0 ? rate : 1
 }
@@ -336,8 +352,10 @@ const upstreamRefundInLocal = (order: ProcurementOrderWithRelations) => parseMon
 const localRefundAmount = (order: ProcurementOrderWithRelations) => parseMoneyValue(order.local_order?.refunded_amount)
 
 const localCostValue = (order: ProcurementOrderWithRelations) => {
+  if (order.cost_cny != null) return parseMoneyValue(order.cost_cny)
   const items = order.local_order?.items || []
   return items.reduce((sum, item) => {
+    if (item.cost_total != null) return sum + parseMoneyValue(item.cost_total)
     const qty = parseMoneyValue(item.quantity)
     const costPrice = parseMoneyValue(item.cost_price)
     return sum + (costPrice * qty)
@@ -423,7 +441,7 @@ onMounted(() => {
     </div>
 
     <!-- Stats Cards -->
-    <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+    <div v-if="canReadStats" class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7">
       <button
         type="button"
         class="rounded-xl border bg-card p-4 text-left transition-all hover:shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -434,6 +452,8 @@ onMounted(() => {
         <div class="text-xs font-medium text-muted-foreground">{{ t('procurement.stats.total') }}</div>
         <div class="mt-1 text-2xl font-bold">{{ stats.total }}</div>
       </button>
+      <ProcurementReviewCard :count="reviewCount" :oldest-at="rawStats?.oldest_manual_review_at"
+        :failed="statsFailed" :selected="filters.status === 'manual_review'" @click="setStatusFilter('manual_review')" />
       <button
         type="button"
         class="rounded-xl border bg-amber-50/50 p-4 text-left transition-all hover:shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
@@ -483,7 +503,7 @@ onMounted(() => {
     <div class="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
       <div class="w-full sm:w-auto">
         <label class="mb-1.5 block text-xs font-medium text-muted-foreground">{{ t('procurement.columns.status') }}</label>
-        <Select v-model="filters.status" @update:model-value="handleSearch">
+        <Select :model-value="filters.status" @update:model-value="setStatusFilter">
           <SelectTrigger class="h-9 w-full sm:w-36">
             <SelectValue :placeholder="t('procurement.filters.allStatus')" />
           </SelectTrigger>
@@ -532,6 +552,7 @@ onMounted(() => {
       <div v-if="loading" class="rounded-xl border border-border bg-card overflow-hidden">
         <TableSkeleton :columns="6" :rows="5" />
       </div>
+      <div v-else-if="listError" role="alert" class="rounded-xl border border-border bg-card p-4 text-sm text-destructive">{{ t('operatorActions.listError') }}</div>
       <div v-else-if="orders.length === 0" class="rounded-xl border border-border bg-card p-12 text-center text-muted-foreground">
         {{ t('procurement.empty') }}
       </div>
@@ -568,11 +589,13 @@ onMounted(() => {
                 <div class="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                   <span class="font-mono">#{{ order.id }}</span>
                   <span class="break-words">{{ order.connection?.name || '-' }}</span>
-                  <span>{{ relativeTime(order.created_at) }}</span>
+                  <span v-if="order.status === 'manual_review'">{{ t('operatorActions.entered', { time:formatTime(order.updated_at) }) }}</span>
+                  <span v-else>{{ relativeTime(order.created_at) }}</span>
                 </div>
               </div>
             </div>
             <div class="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:justify-end" @click.stop>
+              <Button v-if="order.status === 'manual_review'" size="sm" variant="outline" @click="openDetail(order)">{{ t('admin.orders.view') }}</Button>
               <Button
                 v-if="canRetry(order.status)"
                 size="sm"
@@ -739,6 +762,9 @@ onMounted(() => {
                 <div class="text-xs text-muted-foreground">{{ t('procurement.columns.localCost') }}</div>
                 <div class="mt-1 text-lg font-bold">
                   {{ localCostAmount(detailOrder) !== null ? formatMoney(localCostAmount(detailOrder)!, detailOrder.currency) : '-' }}
+                </div>
+                <div v-if="Number(detailOrder.cny_rate) > 0 && detailOrder.upstream_currency !== detailOrder.currency" class="mt-1 text-xs text-muted-foreground">
+                  {{ t(detailOrder.cost_basis === 'backfill' ? 'procurement.columns.backfillRate' : 'procurement.columns.purchaseRate', { currency: detailOrder.upstream_currency, rate: detailOrder.cny_rate }) }}
                 </div>
               </div>
               <div v-if="hasUpstreamRefundAmount" class="rounded-md border border-border bg-muted/20 p-4 text-center">

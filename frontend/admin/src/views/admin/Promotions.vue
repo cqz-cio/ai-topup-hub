@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { adminAPI } from '@/api/admin'
+import { isMarginType, marginFixed, marginRate } from '@/utils/marginSale'
 import type { AdminPromotion, AdminProduct } from '@/api/types'
 import IdCell from '@/components/IdCell.vue'
 import { Button } from '@/components/ui/button'
@@ -59,6 +60,7 @@ const form = reactive({
 })
 const { t } = useI18n()
 const route = useRoute()
+const router = useRouter()
 
 const promotionSchema = {
   name: [rules.required()],
@@ -263,7 +265,9 @@ const formatPromotionScope = (rawScopeID: number | string) => {
   return `#${Math.floor(scopeID)}`
 }
 
+let listSequence = 0
 const fetchPromotions = async (page = 1, options: ListFetchOptions = {}) => {
+  const request = ++listSequence
   if (!options.preserveRows) loading.value = true
   try {
     const normalizedIsActive = normalizeFilterValue(filters.isActive)
@@ -277,6 +281,7 @@ const fetchPromotions = async (page = 1, options: ListFetchOptions = {}) => {
       scope_ref_id: normalizedScope || undefined,
       is_active: isActiveValue,
     })
+    if (request !== listSequence) return false
     promotions.value = response.data.data || []
     pagination.value = response.data.pagination || pagination.value
     if (autoOpenId.value) {
@@ -286,10 +291,13 @@ const fetchPromotions = async (page = 1, options: ListFetchOptions = {}) => {
       }
       autoOpenId.value = null
     }
+    return true
   } catch {
+    if (request !== listSequence) return false
     if (!options.preserveRows) promotions.value = []
+    return false
   } finally {
-    if (!options.preserveRows) loading.value = false
+    if (request === listSequence) loading.value = false
   }
 }
 
@@ -325,6 +333,10 @@ const openCreateModal = () => {
 }
 
 const openEditModal = (promo: AdminPromotion) => {
+  if (isMarginType(promo.type)) {
+    void router.push({ name: 'products', query: { product_id: promo.scope_ref_id } })
+    return
+  }
   error.value = ''
   isEditing.value = true
   editingId.value = promo.id
@@ -533,8 +545,8 @@ watch(
             <TableCell class="min-w-[90px] px-6 py-4">
               <div class="break-words font-medium text-foreground">{{ promo.name }}</div>
             </TableCell>
-            <TableCell class="min-w-[90px] px-6 py-4 text-xs text-muted-foreground">{{ discountTypeLabel(promo.type) }}</TableCell>
-            <TableCell class="min-w-[90px] px-6 py-4 text-foreground font-mono">{{ promo.value }}</TableCell>
+            <TableCell class="min-w-[90px] px-6 py-4 text-xs text-muted-foreground">{{ promo.type === marginRate ? '毛利打折' : promo.type === marginFixed ? '定额降价' : isMarginType(promo.type) ? '定价促销' : discountTypeLabel(promo.type) }}</TableCell>
+            <TableCell class="min-w-[90px] px-6 py-4 text-foreground font-mono">{{ promo.type === marginRate ? Number(promo.value) + ' 折' : promo.type === marginFixed ? '降 ' + promo.value : promo.value }}</TableCell>
             <TableCell class="min-w-[90px] px-6 py-4 text-xs text-muted-foreground">
               <div class="break-words">{{ formatPromotionScope(promo.scope_ref_id) }}</div>
             </TableCell>

@@ -153,11 +153,15 @@ export function useRechargeOrderDetail() {
     }
   }
 
+  let disposed = false
+  const openedRecharge = rechargeNo.value
+  const currentRecharge = () => !disposed && openedRecharge === rechargeNo.value && route.name === 'recharge-order-detail'
   const loadDetail = async () => {
     if (!rechargeNo.value) return
     loading.value = true
     try {
       const response = await walletAPI.rechargeDetail(rechargeNo.value)
+      if (!currentRecharge()) return
       const payload = response.data.data || {}
       syncPayload(payload)
     } catch {
@@ -171,6 +175,7 @@ export function useRechargeOrderDetail() {
     if (!rechargeNo.value) return
     try {
       const response = await walletAPI.rechargeDetail(rechargeNo.value)
+      if (!currentRecharge()) return
       const payload = response.data.data || {}
       syncPayload(payload)
 
@@ -193,6 +198,7 @@ export function useRechargeOrderDetail() {
     checkingPayment.value = true
     try {
       const response = await walletAPI.captureRechargePayment(paymentID)
+      if (!currentRecharge()) return
       const payload = response.data.data || {}
       syncPayload(payload)
       await refreshStatus(true)
@@ -289,7 +295,7 @@ export function useRechargeOrderDetail() {
   onMounted(async () => {
     deadlineTimer = window.setInterval(() => { now.value = appStore.getServerTime() }, 1000)
     await loadDetail()
-    if (isPending.value) {
+    if (currentRecharge() && isPending.value) {
       startPolling()
       // 自动跳转类支付使用当前标签页，避免异步加载后被浏览器拦截为弹窗。
       if (shouldAutoOpenPaymentLink(payment.value)) {
@@ -299,6 +305,7 @@ export function useRechargeOrderDetail() {
   })
 
   onUnmounted(() => {
+    disposed = true
     if (deadlineTimer !== undefined) window.clearInterval(deadlineTimer)
     stopPolling()
     if (walletAddressCopiedTimer.value) {

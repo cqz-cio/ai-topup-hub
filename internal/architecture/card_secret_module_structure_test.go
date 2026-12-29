@@ -46,6 +46,7 @@ func TestCardSecretUsesCompleteVerticalLayout(t *testing.T) {
 			"normalizeSecrets", "parseCSVSecrets", "generateBatchNo",
 		},
 		"manage.go": {
+			"ensureEditableStock", "ConfigureMappedStock", "MappedStockTargets", "target", "MappedStock", "commit",
 			"ListCardSecrets", "buildRepositoryFilter", "hasListFilter",
 			"BatchUpdateCardSecretStatus", "BatchDeleteCardSecrets", "UpdateCardSecret",
 		},

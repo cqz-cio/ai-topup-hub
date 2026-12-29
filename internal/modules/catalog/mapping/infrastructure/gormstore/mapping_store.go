@@ -37,7 +37,7 @@ func (r *MappingStore) BindTx(tx *gorm.DB) mappingcontract.MappingRepository {
 
 func (r *MappingStore) GetByID(id uint) (*mappingdomain.Mapping, error) {
 	var m mappingdomain.Mapping
-	if err := r.db.Where("product_mappings.deleted_at IS NULL").Preload("Connection", "deleted_at IS NULL").Preload("Product", "deleted_at IS NULL").First(&m, id).Error; err != nil {
+	if err := r.db.Where("product_mappings.deleted_at IS NULL").Preload("Connection", "deleted_at IS NULL").Preload("Product", "deleted_at IS NULL").Preload("Product.SKUs", "deleted_at IS NULL").First(&m, id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil
 		}

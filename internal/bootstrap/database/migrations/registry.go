@@ -2,6 +2,7 @@ package migrations
 
 import (
 	"github.com/dujiao-next/internal/bootstrap/database/migrations/catalogslugs"
+	"github.com/dujiao-next/internal/bootstrap/database/migrations/ipaccessrules"
 	"github.com/dujiao-next/internal/constants"
 	affiliatedomain "github.com/dujiao-next/internal/modules/affiliate/domain"
 	apicredentialdomain "github.com/dujiao-next/internal/modules/apicredential/domain"
@@ -20,8 +21,10 @@ import (
 	giftcarddomain "github.com/dujiao-next/internal/modules/giftcard/domain"
 	admindomain "github.com/dujiao-next/internal/modules/identity/admin/domain"
 	emailverificationdomain "github.com/dujiao-next/internal/modules/identity/emailverification/domain"
+	emailverificationstore "github.com/dujiao-next/internal/modules/identity/emailverification/infrastructure/gormstore"
 	externalidentitydomain "github.com/dujiao-next/internal/modules/identity/externalidentity/domain"
 	userdomain "github.com/dujiao-next/internal/modules/identity/user/domain"
+	"github.com/dujiao-next/internal/modules/ipaccess"
 	memberleveldomain "github.com/dujiao-next/internal/modules/memberlevel/domain"
 	notificationdomain "github.com/dujiao-next/internal/modules/notification/domain"
 	orderdomain "github.com/dujiao-next/internal/modules/order/domain"
@@ -38,6 +41,7 @@ import (
 	walletdomain "github.com/dujiao-next/internal/modules/wallet/domain"
 	"github.com/dujiao-next/internal/platform/database/gormdb"
 
+	"github.com/dujiao-next/internal/bootstrap/database/migrations/customersessions"
 	"gorm.io/gorm"
 )
 
@@ -48,6 +52,7 @@ func AutoMigrate() error {
 		&autorechargedomain.Task{},
 		&admindomain.Admin{},
 		&userdomain.User{},
+		&userdomain.BrowserSession{},
 		&externalidentitydomain.Identity{},
 		&affiliatedomain.Profile{},
 		&affiliatedomain.Click{},
@@ -58,6 +63,7 @@ func AutoMigrate() error {
 		&walletdomain.RechargeOrder{},
 		&walletdomain.EarningSettlement{},
 		&walletdomain.OrderFunding{},
+		&walletdomain.SpendConfirmation{},
 		&walletdomain.WithdrawRequest{},
 		&auditlogdomain.UserLoginLog{},
 		&auditlogdomain.AuthzAuditLog{},
@@ -68,9 +74,16 @@ func AutoMigrate() error {
 		&orderdomain.OrderItem{},
 		&orderdomain.OrderRefundRecord{},
 		&orderriskdomain.LockKey{},
+		&ipaccess.Rule{},
+		&ipaccess.Version{},
 		&cartdomain.Item{},
 		&paymentdomain.PaymentChannel{},
 		&paymentdomain.Payment{},
+		&paymentdomain.XRPayHealth{},
+		&paymentdomain.XRPayCheck{},
+		&paymentdomain.XRPayAmountHold{},
+		&paymentdomain.XRPayCheckout{},
+		&paymentdomain.XRPayWaiter{},
 		&paymentdomain.ChainInvoice{},
 		&paymentdomain.ChainTransfer{},
 		&paymentdomain.ChainCursor{},
@@ -81,6 +94,8 @@ func AutoMigrate() error {
 		&fulfillmentdomain.Fulfillment{},
 		&coupondomain.Coupon{},
 		&coupondomain.CouponUsage{},
+		&coupondomain.Reward{},
+		&coupondomain.RewardReminder{},
 		&promotiondomain.Promotion{},
 		&categorydomain.Category{},
 		&categorydomain.CategorySlugAlias{},
@@ -111,7 +126,23 @@ func AutoMigrate() error {
 		return err
 	}
 
+	if err := recordProductListings(db); err != nil {
+		return err
+	}
+
+	if err := customersessions.Migrate(db); err != nil {
+		return err
+	}
+
+	// Invalidate pre-HMAC codes on upgrade, including soft-deleted history.
+	if err := emailverificationstore.PurgeExpired(db, true); err != nil {
+		return err
+	}
+
 	if err := ensureUserOAuthIdentityUserProviderUniqueIndex(); err != nil {
+		return err
+	}
+	if err := ipaccessrules.Migrate(db); err != nil {
 		return err
 	}
 	if err := backfillPendingOrderRiskIPs(db); err != nil {

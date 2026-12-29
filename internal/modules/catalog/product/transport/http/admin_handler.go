@@ -6,11 +6,13 @@ import (
 	"strings"
 
 	mappingdomain "github.com/dujiao-next/internal/modules/catalog/mapping/domain"
+	promotionapp "github.com/dujiao-next/internal/modules/promotion/application"
 
 	productcontract "github.com/dujiao-next/internal/modules/catalog/product/contract"
 
 	"github.com/dujiao-next/internal/constants"
 	"github.com/dujiao-next/internal/i18n"
+	domaincatalog "github.com/dujiao-next/internal/modules/catalog"
 	productwrite "github.com/dujiao-next/internal/modules/catalog/product/application/write"
 	productdomain "github.com/dujiao-next/internal/modules/catalog/product/domain"
 	"github.com/dujiao-next/internal/modules/catalog/product/manualform"
@@ -157,7 +159,11 @@ func (h *AdminProductHandler) GetAdminProducts(c *gin.Context) {
 	h.applyUpstreamDisplayTypes(products)
 
 	pagination := response.BuildPagination(page, pageSize, total)
-	response.SuccessWithPage(c, products, pagination)
+	rows := make([]adminProductWithCosts, 0, len(products))
+	for i := range products {
+		rows = append(rows, productWithCosts(&products[i]))
+	}
+	response.SuccessWithPage(c, rows, pagination)
 }
 
 func parseTriStateBoolFilter(raw string) (*bool, error) {
@@ -208,7 +214,23 @@ func (h *AdminProductHandler) GetAdminProduct(c *gin.Context) {
 	h.applyUpstreamDisplayTypes(temp)
 	*product = temp[0]
 
-	response.Success(c, product)
+	response.Success(c, productWithCosts(product))
+}
+
+// Only admin views get the cost basis. Price the list and the editor from
+// the same per-SKU data, even if a converted supplier bid is higher.
+type adminProductWithCosts struct {
+	*productdomain.Product
+	MarginCosts map[uint]string `json:"margin_costs"`
+}
+
+func productWithCosts(product *productdomain.Product) adminProductWithCosts {
+	costs := make(map[uint]string, len(product.SKUs))
+	for i := range product.SKUs {
+		sku := &product.SKUs[i]
+		costs[sku.ID] = promotionapp.UnitCost(sku).StringFixed(2)
+	}
+	return adminProductWithCosts{product, costs}
 }
 
 // ====================  商品管理  ====================
@@ -624,6 +646,14 @@ func (h *AdminProductHandler) applyUpstreamDisplayTypes(products []productdomain
 
 		for j := range p.SKUs {
 			sku := &p.SKUs[j]
+			if !sku.IsActive {
+				continue
+			}
+			local := int64(0)
+			if displayType == constants.FulfillmentTypeAuto {
+				local = sku.AutoStockAvailable
+				totalStock += local
+			}
 			sm, found := skuMappingByLocal[sku.ID]
 			if !found || !sm.UpstreamIsActive {
 				continue
@@ -636,9 +666,9 @@ func (h *AdminProductHandler) applyUpstreamDisplayTypes(products []productdomain
 			}
 
 			if displayType == constants.FulfillmentTypeAuto {
-				sku.AutoStockAvailable = int64(sm.UpstreamStock)
+				sku.AutoStockAvailable = domaincatalog.CombinedUpstreamStock(local, sm.UpstreamStock)
 				if sm.UpstreamStock > 0 {
-					sku.AutoStockTotal = int64(sm.UpstreamStock)
+					sku.AutoStockTotal += int64(sm.UpstreamStock)
 				}
 			} else {
 				sku.ManualStockTotal = sm.UpstreamStock

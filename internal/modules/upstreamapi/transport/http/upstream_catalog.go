@@ -217,7 +217,7 @@ func (h *Handler) applyUpstreamStockToProducts(products []productdomain.Product)
 		for j := range p.SKUs {
 			sku := &p.SKUs[j]
 			mapping, err := h.SKUMappings.GetByLocalSKUID(sku.ID)
-			if err != nil || mapping == nil {
+			if err != nil || mapping == nil || !mapping.UpstreamIsActive {
 				sku.UpstreamStock = 0
 				continue
 			}
@@ -353,7 +353,7 @@ func computeSKUStock(p productdomain.Product, s productdomain.ProductSKU) (statu
 		// ManualStockTotal 已是扣除预占后的剩余库存，不能再次减 ManualStockLocked。
 		available = int64(s.ManualStockTotal)
 	case constants.FulfillmentTypeUpstream:
-		available = int64(s.UpstreamStock)
+		available = domaincatalog.CombinedUpstreamStock(s.AutoStockAvailable, s.UpstreamStock)
 	default:
 		available = s.AutoStockAvailable
 	}

@@ -42,6 +42,12 @@ func (s *Service) ApplyPromotion(product *productdomain.Product, quantity int) (
 	if err != nil {
 		return nil, money.Amount{}, err
 	}
+	return s.Match(product, quantity, promotions)
+}
+
+// Match uses one snapshot for the whole pricing decision. Margin rules require
+// the selected SKU and the customer's normal unit price, handled by QuoteMargin.
+func (s *Service) Match(product *productdomain.Product, quantity int, promotions []promotiondomain.Promotion) (*promotiondomain.Promotion, money.Amount, error) {
 	if len(promotions) == 0 {
 		return nil, product.PriceAmount, nil
 	}
@@ -52,7 +58,7 @@ func (s *Service) ApplyPromotion(product *productdomain.Product, quantity int) (
 	var matched *promotiondomain.Promotion
 	for i := len(promotions) - 1; i >= 0; i-- {
 		p := &promotions[i]
-		if strings.ToLower(strings.TrimSpace(p.ScopeType)) != constants.ScopeTypeProduct {
+		if promotiondomain.IsMarginType(p.Type) || strings.ToLower(strings.TrimSpace(p.ScopeType)) != constants.ScopeTypeProduct {
 			continue
 		}
 		if p.MinAmount.Decimal.LessThanOrEqual(decimal.Zero) || subtotal.Cmp(p.MinAmount.Decimal) >= 0 {

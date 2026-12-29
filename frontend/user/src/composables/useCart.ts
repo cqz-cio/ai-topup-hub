@@ -1,4 +1,6 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { cartOfferPrice } from '../utils/timedOffer'
+import { useOfferExpiry } from './useOfferExpiry'
 import { useI18n } from 'vue-i18n'
 import { useCartStore, type CartItem } from '../stores/cart'
 import { useAppStore } from '../stores/app'
@@ -36,13 +38,18 @@ export function useCart() {
     for (const item of cartItems.value) totals.set(item.productId, (totals.get(item.productId) || 0) + item.quantity)
     return totals
   })
+  const priceUnavailable = computed(() => cartItems.value.some(item => item.priceUnavailable))
+  const offerClock = ref(Date.now())
   const itemUnitPriceAmount = (item: CartItem) => {
+    const viewer = userAuthStore.isAuthenticated ? Number(userAuthStore.user?.id || 0) : 0
+    const timed = cartOfferPrice(item, viewer, Math.max(offerClock.value, Date.now()))
+    if (timed !== null) return centsToAmount(timed)
     const personal = userAuthStore.isAuthenticated && item.pricingUserId === Number(userAuthStore.user?.id || 0)
       ? amountToCents(item.userPriceAmount) : null
     if (personal !== null && personal > 0) return centsToAmount(personal)
     const base = amountToCents(item.priceAmount)
     if (base === null) return item.priceAmount
-    const promotion = amountToCents(item.promotionPriceAmount)
+    const promotion = item.offerUntil ? null : amountToCents(item.promotionPriceAmount)
     const wholesale = amountToCents(resolveWholesalePriceAmount(item, item.priceAmount,
       productQuantities.value.get(item.productId) || item.quantity, item.skuId, item.skuCode, item.quantity))
     const cents = Math.min(base, promotion !== null && promotion >= 0 ? promotion : base, wholesale ?? base)
@@ -77,6 +84,7 @@ export function useCart() {
   }
 
   const itemSubtotal = (item: CartItem) => {
+    if (item.priceUnavailable) return t('timedOffer.unavailable')
     const amountCents = amountToCents(itemUnitPriceAmount(item))
     const qty = parseInteger(item.quantity)
     if (amountCents === null || qty === null) {
@@ -216,7 +224,11 @@ export function useCart() {
       () => requestId === pricingRequestId && token === userAuthStore.token)
   }
   let pricingTimer: ReturnType<typeof setInterval> | undefined
-  const onPricingFocus = () => { void refreshPricing() }
+  const onPricingFocus = () => {
+    offerClock.value = Date.now()
+    void refreshPricing()
+  }
+  useOfferExpiry(() => cartItems.value.map(item => item.offerUntil), onPricingFocus)
   onMounted(() => {
     void refreshPricing()
     window.addEventListener('focus', onPricingFocus)
@@ -238,6 +250,7 @@ export function useCart() {
     cartItems,
     totalItems,
     totalAmount,
+    priceUnavailable,
     // item display
     cartItemKey,
     cartItemImage,

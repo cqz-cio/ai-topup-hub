@@ -17,6 +17,10 @@ func TestDeliveryAccessRequiresSeparatePermission(t *testing.T) {
 				t.Fatalf("role=%s path=%s allowed=%t err=%v", role, path, allowed, err)
 			}
 		}
+		allowed, err := svc.EnforceAdmin(41, "/admin/orders/23/mark-delivered", "POST")
+		if err != nil || allowed != (role == "support") {
+			t.Fatalf("manual delivery role=%s allowed=%t err=%v", role, allowed, err)
+		}
 	}
 	if err := svc.GrantRolePolicy("order_viewer", "/admin/orders/:id", "GET"); err != nil {
 		t.Fatal(err)
@@ -27,5 +31,11 @@ func TestDeliveryAccessRequiresSeparatePermission(t *testing.T) {
 	allowed, err := svc.EnforceAdmin(42, "/admin/orders/23/fulfillment", "GET")
 	if err != nil || allowed {
 		t.Fatalf("ordinary order permission grants delivery: %t %v", allowed, err)
+	}
+	if err := svc.GrantRolePolicy("order_viewer", "/admin/fulfillments", "POST"); err != nil {
+		t.Fatal(err)
+	}
+	if allowed, err := svc.EnforceAdmin(42, "/admin/orders/23/mark-delivered", "POST"); err != nil || allowed {
+		t.Fatalf("ordinary fulfillment permission grants manual marking: %t %v", allowed, err)
 	}
 }

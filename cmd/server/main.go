@@ -4,6 +4,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/dujiao-next/internal/modules/identity/emailverification/digest"
 	"io"
 	"os"
 	"path/filepath"
@@ -38,6 +39,12 @@ const (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "enroll-authenticator" {
+		if len(os.Args) != 2 || !runEnrollment() {
+			os.Exit(2)
+		}
+		return
+	}
 	// admin 子命令短路：./dujiao-api admin <subcommand>
 	// 在 banner / web 提示 / migrate / default admin / app.Run 之前处理，
 	// 避免运维操作时打印一堆无关日志。
@@ -85,6 +92,9 @@ func main() {
 	logger.Init(cfg.Server.Mode, cfg.Log.ToLoggerOptions())
 	stdLog := logger.StdLogger()
 
+	if err := validateVerificationKey(cfg); err != nil {
+		stdLog.Fatalf("security.verification_hmac_key 配置错误: %v", err)
+	}
 	weakSecrets := weakRuntimeSecretNames(cfg)
 	if len(weakSecrets) > 0 {
 		stdLog.Fatalf("以下运行时密钥过弱、重复或仍为默认值，请配置彼此独立的强随机密钥: %s", strings.Join(weakSecrets, ", "))
@@ -245,6 +255,28 @@ func isWeakSecret(secret string) bool {
 		return true
 	}
 	return false
+}
+
+func validateVerificationKey(cfg *config.Config) error {
+	encoded := strings.TrimSpace(cfg.Security.VerificationHMACKey)
+	if dir := os.Getenv("CREDENTIALS_DIRECTORY"); encoded == "" && dir != "" {
+		raw, err := os.ReadFile(filepath.Join(dir, "wallet-verification-hmac"))
+		if err != nil {
+			return fmt.Errorf("读取验证码服务凭据失败: %w", err)
+		}
+		encoded = strings.TrimSpace(string(raw))
+		cfg.Security.VerificationHMACKey = encoded
+	}
+	key, err := digest.Key(encoded)
+	if err != nil {
+		return err
+	}
+	for _, previous := range []string{cfg.App.SecretKey, cfg.JWT.SecretKey, cfg.UserJWT.SecretKey} {
+		if strings.TrimSpace(previous) == encoded || previous == string(key) {
+			return fmt.Errorf("验证码密钥必须独立配置")
+		}
+	}
+	return nil
 }
 
 func weakRuntimeSecretNames(cfg *config.Config) []string {

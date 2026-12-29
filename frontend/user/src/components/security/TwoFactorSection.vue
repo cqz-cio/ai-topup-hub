@@ -268,16 +268,12 @@ const submitEnable = async () => {
     const res = await userTotpAPI.enable({ code })
     const data = res.data.data || {}
     recoveryCodes.value = data.recovery_codes || []
-    if (data.token) {
-      // 启用 2FA 后旧 token 已失效，立即用服务端返回的新 token 替换，避免被中间件登出
-      localStorage.setItem('user_token', data.token)
-      userAuthStore.token = data.token
-    }
+    if (data.csrf_token) userAuthStore.setSession(data.csrf_token)
     setupResult.value = null
     qrcodeDataUrl.value = ''
     enableCode.value = ''
     alert.value = { level: 'success', message: t('personalCenter.security.twofa.enableSuccess') }
-    await refreshStatus()
+    if (data.csrf_token) await refreshStatus()
   } catch (err: any) {
     alert.value = { level: 'error', message: err?.message || t('personalCenter.security.twofa.enableFailed') }
   } finally {

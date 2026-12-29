@@ -2,6 +2,7 @@ package promotionhttp
 
 import (
 	"errors"
+	"strings"
 
 	promotionapp "github.com/dujiao-next/internal/modules/promotion/application"
 	promotioncontract "github.com/dujiao-next/internal/modules/promotion/contract"
@@ -47,6 +48,12 @@ type CreatePromotionRequest struct {
 }
 
 func buildCreatePromotionInputFromRequest(req CreatePromotionRequest) (promotionapp.CreatePromotionInput, error) {
+	if kind := strings.ToLower(strings.TrimSpace(req.Type)); promotiondomain.IsMarginType(kind) {
+		value := decimal.NewFromFloat(req.Value)
+		if !promotiondomain.ValidMarginValue(kind, value) || req.MinAmount != 0 {
+			return promotionapp.CreatePromotionInput{}, promotioncontract.ErrInvalid
+		}
+	}
 	startsAt, err := ginutil.ParseTimeNullable(req.StartsAt)
 	if err != nil {
 		return promotionapp.CreatePromotionInput{}, err
@@ -92,6 +99,10 @@ func (h *AdminHandler) CreatePromotion(c *gin.Context) {
 	created, err := h.service.Create(input)
 	if err != nil {
 		switch {
+		case errors.Is(err, promotioncontract.ErrMarginUnsafe):
+			ginutil.RespondError(c, response.CodeBadRequest, "error.margin_unsafe", nil)
+		case errors.Is(err, promotioncontract.ErrOverlap):
+			ginutil.RespondError(c, response.CodeBadRequest, "error.margin_overlap", nil)
 		case errors.Is(err, promotioncontract.ErrInvalid):
 			ginutil.RespondError(c, response.CodeBadRequest, "error.promotion_invalid", nil)
 		default:
@@ -127,6 +138,10 @@ func (h *AdminHandler) UpdatePromotion(c *gin.Context) {
 		switch {
 		case errors.Is(err, promotioncontract.ErrNotFound):
 			ginutil.RespondError(c, response.CodeNotFound, "error.promotion_not_found", nil)
+		case errors.Is(err, promotioncontract.ErrMarginUnsafe):
+			ginutil.RespondError(c, response.CodeBadRequest, "error.margin_unsafe", nil)
+		case errors.Is(err, promotioncontract.ErrOverlap):
+			ginutil.RespondError(c, response.CodeBadRequest, "error.margin_overlap", nil)
 		case errors.Is(err, promotioncontract.ErrInvalid):
 			ginutil.RespondError(c, response.CodeBadRequest, "error.promotion_invalid", nil)
 		default:
@@ -149,6 +164,10 @@ func (h *AdminHandler) DeletePromotion(c *gin.Context) {
 		switch {
 		case errors.Is(err, promotioncontract.ErrNotFound):
 			ginutil.RespondError(c, response.CodeNotFound, "error.promotion_not_found", nil)
+		case errors.Is(err, promotioncontract.ErrMarginUnsafe):
+			ginutil.RespondError(c, response.CodeBadRequest, "error.margin_unsafe", nil)
+		case errors.Is(err, promotioncontract.ErrOverlap):
+			ginutil.RespondError(c, response.CodeBadRequest, "error.margin_overlap", nil)
 		case errors.Is(err, promotioncontract.ErrInvalid):
 			ginutil.RespondError(c, response.CodeBadRequest, "error.promotion_invalid", nil)
 		default:
@@ -182,6 +201,7 @@ func (h *AdminHandler) GetAdminPromotions(c *gin.Context) {
 	promotions, total, err := h.service.List(promotioncontract.ListFilter{
 		ID:         id,
 		Name:       c.Query("name"),
+		Type:       c.Query("type"),
 		ScopeRefID: scopeRefID,
 		IsActive:   isActive,
 		Page:       page,

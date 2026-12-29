@@ -1,6 +1,8 @@
 package application
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -8,6 +10,7 @@ import (
 	"github.com/dujiao-next/internal/constants"
 	"github.com/dujiao-next/internal/logger"
 	procurementcontract "github.com/dujiao-next/internal/modules/procurement/contract"
+	"github.com/dujiao-next/internal/modules/procurement/domain"
 )
 
 // HandleUpstreamCallback 处理上游回调通知
@@ -67,16 +70,21 @@ func (s *Service) HandleUpstreamCallback(procurementOrderID uint, upstreamStatus
 					if fulfillment.Type == "auto" && len(fulfillment.DeliveryData) == 0 && strings.TrimSpace(fulfillment.Payload) != "" {
 						state = "paiplus_binding_pending"
 					}
-					stored, storeErr := recorder.PreserveDelivery(procOrder.ID, procOrder.Status, fulfillment.Payload, state)
+					claim, storeErr := recorder.PreserveDelivery(procOrder.ID, procOrder.Status, fulfillment.Payload, state)
 					if storeErr != nil {
 						return fmt.Errorf("preserve supplier delivery: %w", storeErr)
 					}
-					if !stored {
-						return fmt.Errorf("supplier delivery changed or procurement status advanced; review original delivery")
+					if claim == 0 {
+						return fmt.Errorf("supplier delivery changed, busy or already closed; review original delivery")
 					}
+					defer func() {
+						if err := recorder.ReleaseDeliveryClaim(procOrder.ID, claim); err != nil {
+							logger.Warnw("procurement_release_delivery_claim_failed", "procurement_order_id", procOrder.ID, "error", err)
+						}
+					}()
 				}
 				var rewriteErr error
-				delivery, rewriteErr = s.deliveryRewriter.Rewrite(order, procOrder.ConnectionID, fulfillment)
+				delivery, rewriteErr = s.rewriteWithOrderSource(order, procOrder, fulfillment)
 				if rewriteErr != nil {
 					return rewriteErr
 				}
@@ -88,6 +96,9 @@ func (s *Service) HandleUpstreamCallback(procurementOrderID uint, upstreamStatus
 				}
 			}
 			if err := s.createUpstreamFulfillment(procOrder.LocalOrderID, delivery, now); err != nil {
+				if errors.Is(err, procurementcontract.ErrAlreadyDeliveredManually) {
+					return nil
+				}
 				logger.Warnw("procurement_create_fulfillment_failed",
 					"procurement_order_id", procOrder.ID,
 					"local_order_id", procOrder.LocalOrderID,
@@ -173,8 +184,12 @@ func (s *Service) HandleUpstreamCallback(procurementOrderID uint, upstreamStatus
 		updates := map[string]interface{}{
 			"updated_at": now,
 		}
-		if err := s.procRepo.UpdateStatus(procOrder.ID, "canceled", updates); err != nil {
+		changed, err := s.procRepo.UpdateStatusIfCurrent(procOrder.ID, procOrder.Status, "canceled", updates)
+		if err != nil {
 			return fmt.Errorf("update procurement status: %w", err)
+		}
+		if !changed {
+			return nil
 		}
 
 		// 回退本地订单状态并通知管理员
@@ -188,7 +203,7 @@ func (s *Service) HandleUpstreamCallback(procurementOrderID uint, upstreamStatus
 		updates := map[string]interface{}{
 			"updated_at": now,
 		}
-		if fulfillment != nil {
+		if fulfillment != nil && procOrder.Status != constants.ProcurementStatusManualDelivered {
 			updates["upstream_payload"] = fulfillment.Payload
 		}
 		targetStatus := constants.ProcurementStatusPartiallyRefunded
@@ -227,10 +242,49 @@ func isUpstreamTransitionAllowed(current, upstreamStatus string) bool {
 	switch upstreamStatus {
 	case "delivered", "completed", "fulfilled", "canceled":
 		switch current {
-		case constants.ProcurementStatusFulfilled, constants.ProcurementStatusCompleted,
+		case constants.ProcurementStatusFulfilled, constants.ProcurementStatusCompleted, constants.ProcurementStatusManualDelivered,
 			constants.ProcurementStatusRefunded, constants.ProcurementStatusCanceled:
 			return false
 		}
 	}
 	return true
+}
+
+func (s *Service) rewriteWithOrderSource(order *domain.LocalOrder, purchase *domain.Order, original *procurementcontract.Fulfillment) (*procurementcontract.Fulfillment, error) {
+	delivery, err := s.deliveryRewriter.Rewrite(order, purchase.ConnectionID, original)
+	if !errors.Is(err, procurementcontract.ErrDeliverySiteMissing) {
+		return delivery, err
+	}
+	if s.connections == nil || (purchase.UpstreamOrderID == 0 && purchase.UpstreamOrderNo == "") {
+		return nil, err
+	}
+	connection, lookupErr := s.connections.Open(purchase.ConnectionID)
+	if lookupErr != nil || connection == nil {
+		return nil, procurementcontract.ErrDeliverySiteMissing
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	detail, lookupErr := readSupplierOrder(ctx, connection, purchase)
+	if lookupErr != nil || !sameSupplierOrder(detail, purchase) || mapProcurementUpstreamStatus(detail.Status) != "delivered" {
+		return nil, procurementcontract.ErrDeliverySiteMissing
+	}
+	f := detail.Fulfillment
+	if f == nil || f.Type != "auto" || len(f.DeliveryData) != 0 || strings.TrimSpace(f.Payload) == "" || len(f.Payload) > 200000 || f.Payload == original.Payload {
+		return nil, procurementcontract.ErrDeliverySiteMissing
+	}
+	// The issuer reconciles exact card codes. The original receipt remains the
+	// idempotency key and the only source of customer delivery contents.
+	supplemented := *original
+	supplemented.SourceOrderPayload = f.Payload
+	return s.deliveryRewriter.Rewrite(order, purchase.ConnectionID, &supplemented)
+}
+
+func sameSupplierOrder(detail *procurementcontract.UpstreamOrder, purchase *domain.Order) bool {
+	if detail == nil {
+		return false
+	}
+	matchID := purchase.UpstreamOrderID != 0 && detail.OrderID != 0
+	matchNumber := purchase.UpstreamOrderNo != "" && detail.OrderNo != ""
+	return (matchID || matchNumber) && (!matchID || purchase.UpstreamOrderID == detail.OrderID) &&
+		(!matchNumber || purchase.UpstreamOrderNo == detail.OrderNo)
 }

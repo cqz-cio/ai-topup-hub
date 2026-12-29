@@ -118,7 +118,12 @@ func (s *Service) Verify(scene string, payload contract.VerifyPayload, clientIP 
 		return err
 	}
 
-	if !setting.IsSceneEnabled(scene) {
+	recovery := scene == constants.CaptchaSceneResetSendCode || scene == constants.CaptchaSceneResetSubmit
+	if recovery && (setting.Provider != constants.CaptchaProviderTurnstile ||
+		!setting.IsSceneEnabled(constants.CaptchaSceneResetSendCode)) {
+		return contract.ErrConfigInvalid
+	}
+	if !recovery && !setting.IsSceneEnabled(scene) {
 		return nil
 	}
 
@@ -141,6 +146,15 @@ func (s *Service) Verify(scene string, payload contract.VerifyPayload, clientIP 
 		}
 		if s.turnstile == nil {
 			return contract.ErrVerifyFailed
+		}
+		if recovery {
+			verifier, ok := s.turnstile.(interface {
+				VerifyRecovery(settingssecurity.CaptchaTurnstileSetting, string, string) error
+			})
+			if !ok || len(token) > 2048 {
+				return contract.ErrInvalid
+			}
+			return verifier.VerifyRecovery(setting.Turnstile, token, strings.TrimSpace(clientIP))
 		}
 		return s.turnstile.Verify(setting.Turnstile, token, strings.TrimSpace(clientIP))
 	case constants.CaptchaProviderNone:

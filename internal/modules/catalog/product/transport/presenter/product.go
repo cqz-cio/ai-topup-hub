@@ -8,14 +8,23 @@ import (
 	"github.com/dujiao-next/internal/shared/jsonmap"
 	"github.com/dujiao-next/internal/shared/jsonslice"
 	"github.com/dujiao-next/internal/shared/money"
-
 	"github.com/shopspring/decimal"
 )
 
+type TimedOffer struct {
+	ID         uint         `json:"id"`
+	Regular    money.Amount `json:"regular"`
+	EndsAt     time.Time    `json:"ends_at"`
+	ServerTime time.Time    `json:"server_time"`
+	Audience   string       `json:"audience"`
+}
+
 // Product 是公开商品响应。
 type Product struct {
-	PriceUnavailable     bool              `json:"price_unavailable,omitempty"`
 	SlugAliases          []string          `json:"slug_aliases,omitempty"`
+	NewArrival           *NewArrival       `json:"new_arrival,omitempty"`
+	TimedOffer           *TimedOffer       `json:"timed_offer,omitempty"`
+	PriceUnavailable     bool              `json:"price_unavailable,omitempty"`
 	ID                   uint              `json:"id"`
 	CategoryID           uint              `json:"category_id"`
 	Slug                 string            `json:"slug"`
@@ -103,6 +112,7 @@ func WholesalePrices(tiers productdomain.WholesalePriceTiers) []WholesalePrice {
 
 // SKU 是公开商品 SKU 响应。
 type SKU struct {
+	TimedOffer          *TimedOffer  `json:"timed_offer,omitempty"`
 	PriceUnavailable    bool         `json:"price_unavailable,omitempty"`
 	ID                  uint         `json:"id"`
 	SKUCode             string       `json:"sku_code"`
@@ -142,4 +152,21 @@ type MemberLevelPrice struct {
 	MemberLevelID uint         `json:"member_level_id"`
 	SKUID         uint         `json:"sku_id"`
 	PriceAmount   money.Amount `json:"price_amount"`
+}
+
+type NewArrival struct {
+	EndsAt     time.Time `json:"ends_at"`
+	ServerTime time.Time `json:"server_time"`
+}
+
+// ArrivalWindow is a half-open interval; never use an inventory or price edit.
+func ArrivalWindow(listed *time.Time, now time.Time) *NewArrival {
+	if listed == nil || listed.IsZero() || listed.After(now) {
+		return nil
+	}
+	end := listed.Add(7 * 24 * time.Hour)
+	if !now.Before(end) {
+		return nil
+	}
+	return &NewArrival{EndsAt: end, ServerTime: now}
 }

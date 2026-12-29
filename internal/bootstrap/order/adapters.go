@@ -3,6 +3,7 @@ package orderwiring
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	paymentapp "github.com/dujiao-next/internal/modules/payment/application"
 	paymentcontract "github.com/dujiao-next/internal/modules/payment/contract"
@@ -320,11 +321,23 @@ type orderPreviewAdapter struct {
 }
 
 type orderCreateAdapter struct {
-	orders *orderapp.OrderService
+	orders   *orderapp.OrderService
+	payments *paymentapp.PaymentService
 }
 
 func (a orderCreateAdapter) CreateOrder(input ordertransport.CreateOrderInput) (*orderdomain.Order, error) {
+	guard, err := a.payments.PrepareCheckoutGuard(input.ChannelID, input.UseBalance)
+	if err != nil {
+		return nil, err
+	}
+	key, err := a.payments.ConcurrencyCheckoutKey(input.ChannelID, input.UserID, input.Tenant,
+		input.Items, strings.TrimSpace(input.CouponCode), input.ManualFormData, input.UseBalance)
+	if err != nil {
+		return nil, err
+	}
 	order, err := a.orders.CreateOrder(orderapp.CreateOrderInput{
+		XRPayKey:            key,
+		CheckoutGuard:       guard,
 		UserID:              input.UserID,
 		Tenant:              input.Tenant,
 		Items:               mapServiceOrderItems(input.Items),
@@ -338,7 +351,19 @@ func (a orderCreateAdapter) CreateOrder(input ordertransport.CreateOrderInput) (
 }
 
 func (a orderCreateAdapter) CreateGuestOrder(input ordertransport.CreateGuestOrderInput) (*orderdomain.Order, error) {
+	guard, err := a.payments.PrepareCheckoutGuard(input.ChannelID, false)
+	if err != nil {
+		return nil, err
+	}
+	key, err := a.payments.ConcurrencyCheckoutKey(input.ChannelID,
+		strings.ToLower(strings.TrimSpace(input.Email)), strings.TrimSpace(input.OrderPassword),
+		input.Tenant, input.Items, strings.TrimSpace(input.CouponCode), input.ManualFormData, false)
+	if err != nil {
+		return nil, err
+	}
 	order, err := a.orders.CreateGuestOrder(orderapp.CreateGuestOrderInput{
+		XRPayKey:            key,
+		CheckoutGuard:       guard,
 		Email:               input.Email,
 		OrderPassword:       input.OrderPassword,
 		Locale:              input.Locale,
@@ -373,6 +398,7 @@ func (a orderPaymentCreatorAdapter) CreatePayment(input ordertransport.CreatePay
 		return nil, paymentapp.ErrPaymentInvalid
 	}
 	result, err := a.payments.CreatePayment(paymentapp.CreatePaymentInput{
+		Storefront:    true,
 		OrderID:       input.OrderID,
 		ChannelID:     input.ChannelID,
 		UseBalance:    input.UseBalance,
@@ -388,6 +414,8 @@ func (a orderPaymentCreatorAdapter) CreatePayment(input ordertransport.CreatePay
 		return nil, nil
 	}
 	return &ordertransport.CreatePaymentResult{
+		XRPayReview:      result.XRPayReview,
+		XRPayState:       result.XRPayState,
 		Payment:          result.Payment,
 		OrderPaid:        result.OrderPaid,
 		WalletPaidAmount: result.WalletPaidAmount,
@@ -435,10 +463,11 @@ func mapServiceOrderItems(items []ordertransport.CreateOrderItem) []orderapp.Cre
 	out := make([]orderapp.CreateOrderItem, 0, len(items))
 	for _, item := range items {
 		out = append(out, orderapp.CreateOrderItem{
-			ProductID:       item.ProductID,
-			SKUID:           item.SKUID,
-			Quantity:        item.Quantity,
-			FulfillmentType: item.FulfillmentType,
+			ExpectedUnitPrice: item.ExpectedUnitPrice,
+			ProductID:         item.ProductID,
+			SKUID:             item.SKUID,
+			Quantity:          item.Quantity,
+			FulfillmentType:   item.FulfillmentType,
 		})
 	}
 	return out

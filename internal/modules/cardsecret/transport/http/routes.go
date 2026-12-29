@@ -6,6 +6,9 @@ func RegisterAdminRoutes(admin gin.IRoutes, handler *AdminHandler) {
 	if admin == nil || handler == nil {
 		panic("card secret admin routes: required dependency is nil")
 	}
+	admin.GET("/card-secrets/paiplus/stock-targets", handler.StockTargets)
+	admin.POST("/card-secrets/paiplus/stock-check", handler.CheckStock)
+	admin.POST("/card-secrets/paiplus/stock-import", handler.ImportStock)
 	admin.POST("/card-secrets/batch", handler.CreateCardSecretBatch)
 	admin.POST("/card-secrets/import", handler.ImportCardSecretCSV)
 	admin.GET("/card-secrets", handler.GetCardSecrets)

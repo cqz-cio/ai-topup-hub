@@ -25,6 +25,8 @@ export interface CartItem {
     displayPriceAmount?: string
     userPriceAmount?: string
     promotionPriceAmount?: string
+    priceUnavailable?: boolean
+    offerUntil?: number
     pricingUserId?: number
     memberLevelId?: number
     memberDiscountRate?: string
@@ -170,6 +172,8 @@ export const useCartStore = defineStore('cart', () => {
             existing.displayPriceAmount = normalizedItem.displayPriceAmount
             existing.userPriceAmount = normalizedItem.userPriceAmount
             existing.promotionPriceAmount = normalizedItem.promotionPriceAmount
+            existing.priceUnavailable = normalizedItem.priceUnavailable
+            existing.offerUntil = normalizedItem.offerUntil
             existing.pricingUserId = normalizedItem.pricingUserId
             existing.memberLevelId = normalizedItem.memberLevelId
             existing.memberDiscountRate = normalizedItem.memberDiscountRate

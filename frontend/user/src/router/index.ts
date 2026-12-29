@@ -6,6 +6,7 @@ import { captureAffiliateFromRoute } from '../utils/affiliate'
 import { templateView } from '../templates/registry'
 import { GOOGLE_REDIRECT_FRONTEND_CALLBACK_PATH } from '../utils/googleRedirect'
 import { completedCheckoutReturnPath } from '../utils/checkoutNavigation'
+import { createPublicEntryGuard } from '../utils/publicEntry'
 import { hasSpareBandwidth } from '../utils/mediaLoading'
 import pro100 from '../../../../internal/platform/publiccontent/pro-100.json'
 
@@ -325,6 +326,7 @@ const router = createRouter({
 })
 
 // Navigation Guard
+router.beforeEach(createPublicEntryGuard(() => Boolean(useUserAuthStore().challengeToken)))
 router.beforeEach(async (to, from, next) => {
     const checkoutReturn = completedCheckoutReturnPath(to.fullPath, router.options.history.location, router.options.history.state)
     if (checkoutReturn) {

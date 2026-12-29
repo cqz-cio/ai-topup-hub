@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useAdminAuthStore } from '@/stores/auth'
+import { deliveryLabels, isWaitingForDelivery, manualDeliveryTargets, markDeliveredPermission } from '@/utils/manualDelivery'
 import { onMounted, reactive, ref, watch } from 'vue'
 import { useDebounceFn } from '@vueuse/core'
 import { useRoute } from 'vue-router'
@@ -23,8 +25,10 @@ import { formatDate, formatMoney, getLocalizedText, toRFC3339 } from '@/utils/fo
 import { formatSkuDisplayLabel } from '@/utils/sku'
 import OrderDetailDialog from './components/OrderDetailDialog.vue'
 import OrderFulfillmentModal from './components/OrderFulfillmentModal.vue'
+import MarkDeliveredDialog from './components/MarkDeliveredDialog.vue'
 import { adminUrl } from '@/utils/adminBase'
 
+const auth = useAdminAuthStore()
 const loading = ref(true)
 const { refreshing, refreshList } = useListRefresh()
 const orders = ref<AdminOrder[]>([])
@@ -55,6 +59,7 @@ const showDetail = ref(false)
 const showFulfillmentModal = ref(false)
 const selectedOrder = ref<AdminOrder | null>(null)
 const fulfillmentParentId = ref<number | null>(null)
+const handoff = ref<{ order: AdminOrder; targetId?: number; fromDetail: boolean } | null>(null)
 const maxRefundDays = ref(30)
 const route = useRoute()
 const { t, locale } = useI18n()
@@ -90,7 +95,9 @@ const toQueryText = (value: unknown) => {
   return String(value).trim()
 }
 
+let listSequence = 0
 const fetchOrders = async (page = 1, options: ListFetchOptions = {}) => {
+  const request = ++listSequence
   if (!options.preserveRows) loading.value = true
   try {
     const response = await adminAPI.getOrders({
@@ -106,18 +113,22 @@ const fetchOrders = async (page = 1, options: ListFetchOptions = {}) => {
       created_to: toRFC3339(filters.createdTo),
       ...parseSortValue(normalizeFilterValue(filters.sortBy)),
     })
+    if (request !== listSequence) return false
     orders.value = response.data.data || []
     pagination.value = response.data.pagination || pagination.value
     orders.value.forEach((order) => {
       statusEdits[order.id] = order.status
     })
+    return true
   } catch (error) {
+    if (request !== listSequence) return false
     if (!options.preserveRows) {
       orders.value = []
       pagination.value = { page: 1, page_size: pagination.value.page_size, total: 0, total_page: 0 }
     }
+    return false
   } finally {
-    if (!options.preserveRows) loading.value = false
+    if (request === listSequence) loading.value = false
   }
 }
 
@@ -153,22 +164,49 @@ const changePageSize = (size: number) => {
 }
 
 const canUpdateStatus = (order: AdminOrder) => {
-  if (!order) return false
+  if (!order || isWaitingForDelivery(order) || order.children?.some(isWaitingForDelivery)) return false
   return order.status !== 'completed' && order.status !== 'canceled' && order.status !== 'partially_refunded' && order.status !== 'refunded'
 }
 
-const updateStatus = async (order: AdminOrder) => {
-  if (!canUpdateStatus(order)) return
-  const status = statusEdits[order.id]
-  if (!status || status === order.status) return
-  await adminAPI.updateOrderStatus(order.id, { status })
-  fetchOrders(pagination.value.page)
+const pendingStatus = reactive(new Set<number>())
+const canMarkDelivered = (order: AdminOrder) =>
+  auth.hasPermission(markDeliveredPermission) && manualDeliveryTargets(order).length > 0
+const transitions: Record<string, string[]> = {
+  pending_payment: ['canceled'],
+  paid: ['fulfilling', 'partially_delivered', 'delivered', 'partially_refunded', 'refunded'],
+  fulfilling: ['partially_delivered', 'delivered', 'partially_refunded', 'refunded'],
+  partially_delivered: ['delivered', 'completed', 'partially_refunded', 'refunded'],
+  delivered: ['completed', 'partially_refunded', 'refunded'],
+  completed: ['partially_refunded', 'refunded'],
+  partially_refunded: ['refunded'],
 }
 
-const markCompleted = async (order: AdminOrder) => {
-  if (!order || order.status !== 'delivered') return
-  await adminAPI.updateOrderStatus(order.id, { status: 'completed' })
-  fetchOrders(pagination.value.page)
+const canTransition = (order: AdminOrder, status?: string) => {
+  if (!status || !transitions[order.status]?.includes(status)) return false
+  if (!order.children?.length && !order.fulfillment && ['delivered', 'partially_delivered', 'completed'].includes(status) &&
+    order.items?.some(item => ['auto', 'upstream'].includes(item.fulfillment_type))) return false
+  if (order.parent_id != null || !order.children?.length) return true
+  if (status === 'completed') {
+    return order.status === 'delivered' && order.children.every(child => ['delivered', 'completed'].includes(child.status))
+  }
+  if (status === 'canceled') return order.status === 'pending_payment'
+  return ['partially_refunded', 'refunded'].includes(status) &&
+    order.children.every(child => child.status === status || transitions[child.status]?.includes(status))
+}
+
+const updateStatus = async (order: AdminOrder, status = statusEdits[order.id]) => {
+  const { id } = order
+  if (!auth.hasPermission('PATCH:/admin/orders/:id') || !canUpdateStatus(order) || pendingStatus.has(id) || !canTransition(order, status) || !status) return
+  pendingStatus.add(id)
+  try {
+    await adminAPI.updateOrderStatus(id, { status })
+    await fetchOrders(pagination.value.page)
+  } catch {
+    // The API client already reports the failure. Restore the latest confirmed value.
+    statusEdits[id] = orders.value.find(item => item.id === id)?.status ?? order.status
+  } finally {
+    pendingStatus.delete(id)
+  }
 }
 
 const canCreateFulfillment = (order: AdminOrder | null) => {
@@ -229,6 +267,23 @@ const handleFulfillmentSuccess = (parentId?: number | null) => {
 
 const handleDetailOpenFulfillment = (order: AdminOrder, parentId?: number) => {
   openFulfillment(order, parentId)
+}
+
+const openHandoff = (order: AdminOrder, targetId?: number) => {
+  if (!auth.hasPermission(markDeliveredPermission) || pendingStatus.has(order.id) || handoff.value) return
+  handoff.value = { order, targetId, fromDetail: showDetail.value }
+  showDetail.value = false
+}
+
+const closeHandoff = (saved = false) => {
+  const current = handoff.value
+  handoff.value = null
+  if (!current) return
+  if (saved) {
+    statusEdits[current.order.id] = current.order.status
+    void fetchOrders(pagination.value.page)
+  }
+  if (current.fromDetail) openDetailById(current.order.id)
 }
 
 const statusLabel = (status: string) => orderStatusLabel(t, status)
@@ -352,7 +407,7 @@ watch(
 
     <div class="rounded-xl border border-border bg-card overflow-x-auto relative">
       <Table class="min-w-[880px]">
-        <TableHeader class="bg-muted/40 text-xs uppercase text-muted-foreground">
+        <TableHeader class="bg-muted/40 text-xs uppercase text-muted-foreground [&_th]:whitespace-nowrap">
           <TableRow>
             <TableHead class="px-4 py-3">{{ t('admin.orders.table.id') }}</TableHead>
             <TableHead class="px-4 py-3 min-w-[140px]">{{ t('admin.orders.table.orderNo') }}</TableHead>
@@ -363,7 +418,7 @@ watch(
             <TableHead class="px-4 py-3">{{ t('admin.orders.table.status') }}</TableHead>
             <TableHead class="px-4 py-3">{{ t('admin.orders.table.createdAt') }}</TableHead>
             <TableHead class="px-4 py-3">{{ t('admin.orders.table.updatedAt') }}</TableHead>
-            <TableHead class="px-4 py-3 min-w-[140px] text-right sticky right-0 bg-muted/40 z-10">{{ t('admin.orders.table.action') }}</TableHead>
+            <TableHead class="px-4 py-3 min-w-[140px] text-right sticky right-0 bg-muted z-10">{{ t('admin.orders.table.action') }}</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody class="divide-y divide-border">
@@ -414,37 +469,41 @@ watch(
             <TableCell class="px-4 py-3 text-xs text-muted-foreground hidden xl:table-cell">{{ order.client_ip || '-' }}</TableCell>
             <TableCell class="px-4 py-3 font-mono text-xs text-foreground">{{ formatMoney(order.total_amount, order.currency) }}</TableCell>
             <TableCell class="px-4 py-3">
-              <span class="inline-flex rounded-full border px-2 py-0.5 text-xs" :class="statusClass(order.status)">
-                {{ statusLabel(order.status) }}
+              <span class="inline-flex whitespace-nowrap rounded-full border px-2 py-0.5 text-xs" :class="statusClass(order.status)">
+                {{ isWaitingForDelivery(order) ? deliveryLabels(locale).pending : statusLabel(order.status) }}
               </span>
             </TableCell>
             <TableCell class="px-4 py-3 text-xs text-muted-foreground whitespace-nowrap">{{ formatDate(order.created_at) }}</TableCell>
             <TableCell class="px-4 py-3 text-xs text-muted-foreground whitespace-nowrap">{{ formatDate(order.updated_at) }}</TableCell>
             <TableCell class="min-w-[140px] px-4 py-3 sticky right-0 bg-card z-10">
-              <div class="flex flex-wrap items-center justify-end gap-1.5">
-                <Select v-if="canUpdateStatus(order)" v-model="statusEdits[order.id]">
+              <div class="ml-auto flex flex-wrap items-center justify-end gap-1.5" :class="{ 'w-[132px] sm:w-[214px]': canMarkDelivered(order) }">
+                <Select v-if="canUpdateStatus(order)" v-model="statusEdits[order.id]" :disabled="!auth.hasPermission('PATCH:/admin/orders/:id') || pendingStatus.has(order.id)">
                   <SelectTrigger class="h-7 w-[130px] text-xs">
                     <SelectValue :placeholder="t('admin.orders.filterStatusAll')" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="pending_payment">{{ t('order.status.pending_payment') }}</SelectItem>
-                    <SelectItem value="paid">{{ t('order.status.paid') }}</SelectItem>
-                    <SelectItem value="fulfilling">{{ t('order.status.fulfilling') }}</SelectItem>
-                    <SelectItem value="partially_delivered">{{ t('order.status.partially_delivered') }}</SelectItem>
-                    <SelectItem value="partially_refunded">{{ t('order.status.partially_refunded') }}</SelectItem>
-                    <SelectItem value="delivered">{{ t('order.status.delivered') }}</SelectItem>
-                    <SelectItem value="completed">{{ t('order.status.completed') }}</SelectItem>
-                    <SelectItem value="canceled">{{ t('order.status.canceled') }}</SelectItem>
-                    <SelectItem value="refunded">{{ t('order.status.refunded') }}</SelectItem>
+                    <SelectItem value="pending_payment" :disabled="!canTransition(order, 'pending_payment')">{{ t('order.status.pending_payment') }}</SelectItem>
+                    <SelectItem value="paid" :disabled="!canTransition(order, 'paid')">{{ t('order.status.paid') }}</SelectItem>
+                    <SelectItem value="fulfilling" :disabled="!canTransition(order, 'fulfilling')">{{ t('order.status.fulfilling') }}</SelectItem>
+                    <SelectItem value="partially_delivered" :disabled="!canTransition(order, 'partially_delivered')">{{ t('order.status.partially_delivered') }}</SelectItem>
+                    <SelectItem value="partially_refunded" :disabled="!canTransition(order, 'partially_refunded')">{{ t('order.status.partially_refunded') }}</SelectItem>
+                    <SelectItem value="delivered" :disabled="!canTransition(order, 'delivered')">{{ t('order.status.delivered') }}</SelectItem>
+                    <SelectItem value="completed" :disabled="!canTransition(order, 'completed')">{{ t('order.status.completed') }}</SelectItem>
+                    <SelectItem value="canceled" :disabled="!canTransition(order, 'canceled')">{{ t('order.status.canceled') }}</SelectItem>
+                    <SelectItem value="refunded" :disabled="!canTransition(order, 'refunded')">{{ t('order.status.refunded') }}</SelectItem>
                   </SelectContent>
                 </Select>
-                <Button v-if="canUpdateStatus(order)" size="xs" variant="outline" @click="updateStatus(order)">
+                <Button v-if="canUpdateStatus(order)" size="xs" variant="outline" :disabled="!auth.hasPermission('PATCH:/admin/orders/:id') || pendingStatus.has(order.id) || !canTransition(order, statusEdits[order.id])" @click="updateStatus(order)">
                   {{ t('admin.orders.update') }}
                 </Button>
-                <Button v-if="canCreateFulfillment(order)" size="xs" variant="secondary" @click="openFulfillment(order)">
+                <Button v-if="canCreateFulfillment(order)" size="xs" variant="secondary" :disabled="!auth.hasPermission('POST:/admin/fulfillments')" @click="openFulfillment(order)">
                   {{ t('admin.orders.fulfillmentCreate') }}
                 </Button>
-                <Button v-if="order.status === 'delivered'" size="xs" variant="outline" @click="markCompleted(order)">
+                <Button v-if="canMarkDelivered(order)"
+                  size="xs" variant="secondary" :disabled="pendingStatus.has(order.id)" @click="openHandoff(order)">
+                  {{ t('manualDelivery.action') }}
+                </Button>
+                <Button v-if="order.status === 'delivered'" size="xs" variant="outline" :disabled="!auth.hasPermission('PATCH:/admin/orders/:id') || pendingStatus.has(order.id) || !canTransition(order, 'completed')" @click="updateStatus(order, 'completed')">
                   {{ t('admin.orders.markCompleted') }}
                 </Button>
                 <Button size="xs" variant="outline" @click="openDetail(order)">
@@ -475,7 +534,11 @@ watch(
       @update:model-value="handleDetailClose"
       @refresh="refresh"
       @open-fulfillment="handleDetailOpenFulfillment"
+      @mark-delivered="openHandoff"
     />
+
+    <MarkDeliveredDialog v-if="handoff" :order="handoff.order" :target-id="handoff.targetId"
+      @close="closeHandoff()" @success="closeHandoff(true)" />
 
     <OrderFulfillmentModal
       :model-value="showFulfillmentModal"

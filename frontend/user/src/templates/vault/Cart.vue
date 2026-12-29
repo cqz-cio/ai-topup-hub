@@ -33,7 +33,7 @@
             <div class="flex items-start justify-between gap-3">
               <div class="min-w-0">
                 <RouterLink :to="`/products/${item.slug}`" class="block truncate font-bold hover:text-primary">{{ getLocalizedText(item.title) }}</RouterLink>
-                <p class="mt-1 text-[13px] text-muted-foreground">{{ t('cart.priceLabel') }}：{{ formatPrice(itemUnitPriceAmount(item), totalCurrency) }}</p>
+                <p class="mt-1 text-[13px] text-muted-foreground">{{ t('cart.priceLabel') }}：{{ item.priceUnavailable ? t('timedOffer.unavailable') : formatPrice(itemUnitPriceAmount(item), totalCurrency) }}</p>
                 <p v-if="itemSkuDisplay(item)" class="mt-1 text-[13px] text-muted-foreground">{{ t('cart.skuLabel') }}：{{ itemSkuDisplay(item) }}</p>
                 <p v-if="itemStockHint(item)" class="mt-1 text-[13px] text-muted-foreground">{{ itemStockHint(item) }}</p>
                 <div class="mt-2 flex flex-wrap gap-1.5">
@@ -80,11 +80,12 @@
           </div>
           <div class="flex items-center justify-between border-t pt-3 font-bold text-foreground">
             <span>{{ t('cart.totalLabel') }}</span>
-            <span class="text-[22px] text-primary tabular-nums">{{ formatPrice(totalAmount, totalCurrency) }}</span>
+            <span class="text-[22px] text-primary tabular-nums">{{ priceUnavailable ? t('timedOffer.unavailable') : formatPrice(totalAmount, totalCurrency) }}</span>
           </div>
         </div>
         <p class="my-4 rounded-sm border bg-secondary px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">{{ t('cart.disclaimer') }}</p>
-        <Button as-child class="h-11 w-full rounded-full font-bold"><RouterLink to="/checkout">{{ t('cart.checkout') }} <ArrowRight /></RouterLink></Button>
+        <Button v-if="priceUnavailable" disabled class="h-11 w-full rounded-full font-bold">{{ t('timedOffer.unavailable') }}</Button>
+        <Button v-else as-child class="h-11 w-full rounded-full font-bold"><RouterLink to="/checkout">{{ t('cart.checkout') }} <ArrowRight /></RouterLink></Button>
         <Button as-child variant="outline" class="mt-2.5 h-11 w-full rounded-full font-bold"><RouterLink to="/products">{{ t('cart.emptyAction') }}</RouterLink></Button>
       </aside>
     </div>
@@ -103,7 +104,7 @@ const { t } = useI18n()
 
 const {
   getLocalizedText, formatPrice, totalCurrency,
-  cartItems, totalItems, totalAmount,
+  cartItems, totalItems, totalAmount, priceUnavailable,
   cartItemKey, cartItemImage, itemSkuDisplay, itemSubtotal, itemUnitPriceAmount, itemStockHint, quantityWarning,
   itemPurchaseMin, itemMaxQuantity,
   removeWithUndo, updateQty, handleQtyChange,

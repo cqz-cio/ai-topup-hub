@@ -3,6 +3,7 @@ import { computed, reactive } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ArrowLeft } from 'lucide-vue-next'
 import CheckoutSteps from '../checkout/CheckoutSteps.vue'
+import AlipayAmountNotice from './AlipayAmountNotice.vue'
 import type { usePayment } from '../../composables/usePayment'
 import { orderDeliveryState } from '../../utils/orderDelivery'
 
@@ -19,6 +20,15 @@ const copy = computed(() => messages[locale.value as keyof typeof messages] || m
 </script>
 
 <template>
+  <AlipayAmountNotice
+    v-if="p.xrpayReview && !p.loading && !p.orderCanceled && !p.orderExpired && p.order?.status === 'pending_payment'"
+    :key="p.xrpayReviewVersion"
+    :amount="p.xrpayReview.amount"
+    :payment="p.xrpayReview"
+    :version="p.xrpayReviewVersion"
+    @dismiss="p.dismissXRPayReview"
+    @confirm="p.confirmXRPayReview"
+  />
   <header class="payment-heading">
     <RouterLink :to="p.backLink" class="payment-back"><ArrowLeft :size="15" aria-hidden="true" />{{ copy.back }}</RouterLink>
     <div class="payment-heading-row">

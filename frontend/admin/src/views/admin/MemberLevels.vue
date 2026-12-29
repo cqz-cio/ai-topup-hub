@@ -88,21 +88,27 @@ const resetForm = () => {
   iconCache.image = ''
 }
 
+let listSequence = 0
 const fetchLevels = async (options: ListFetchOptions = {}) => {
+  const request = ++listSequence
   if (!options.preserveRows) loading.value = true
   try {
     const response = await adminAPI.getMemberLevels({
       page: pagination.value.page,
       page_size: pagination.value.page_size,
     })
+    if (request !== listSequence) return false
     levels.value = response.data.data || []
     if (response.data.pagination) {
       pagination.value = response.data.pagination
     }
+    return true
   } catch {
+    if (request !== listSequence) return false
     if (!options.preserveRows) levels.value = []
+    return false
   } finally {
-    if (!options.preserveRows) loading.value = false
+    if (request === listSequence) loading.value = false
   }
 }
 

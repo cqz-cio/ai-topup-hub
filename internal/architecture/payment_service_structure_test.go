@@ -13,17 +13,21 @@ func TestPaymentServiceImplementationIsSplitByResponsibility(t *testing.T) {
 	serviceDirectory := filepath.Join(repositoryRoot, "internal", "modules", "payment", "application")
 	expected := map[string][]string{
 		"payment_service.go": {
+			"EnableXRPaySafety", "allow", "recordFailure", "check", "RunOnce", "notify",
 			"SetAutoRechargeService", "SetPaymentReadiness", "CheckPaymentBalance", "ReadPaymentBalanceNotice",
 			"SetProcurementService", "SetDownstreamCallbackService", "SetMemberLevelService",
 			"NewPaymentService", "ListPayments", "GetPayment", "ListChannels", "GetChannel",
 			"paymentLogger",
 		},
-		"payment_service_create.go": {"hasProviderResult", "CreatePayment"},
+		"payment_service_create.go": {
+			"canRenew", "beforeRenew", "renewToken", "xrAdmit", "adjust", "currentXRCreation", "finalizeXRCreation",
+			"hasProviderResult", "CreatePayment"},
 		"payment_service_recharge.go": {
 			"CreateWalletRechargePayment", "generateWalletRechargeNo",
 			"ExpireWalletRechargePayment", "canExpireWalletRechargePayment",
 		},
 		"payment_service_provider.go": {
+			"usesXRPayAlipay", "PrepareCheckoutGuard", "xrpayAmountKey", "claimXRPayPayment", "supersedeAfterCreation",
 			"detachOutboundRequestContext",
 			"shouldUseGatewayOrderNo", "buildGatewayOrderNo", "resolveGatewayOrderNo",
 			"resolveProviderOrderNo", "matchesBusinessOrderNo", "buildPaymentReturnQuery",
@@ -31,13 +35,16 @@ func TestPaymentServiceImplementationIsSplitByResponsibility(t *testing.T) {
 			"tenantReturnPath", "resolveTokenPayOrderUserKey",
 		},
 		"payment_service_rules.go": {
-			"normalizeOrderAmount", "calculatePaymentAmounts", "calculateChannelPaymentAmounts", "paymentCustomerFeeEnabled", "paymentCoveredOrderAmount", "paymentExchangeRate", "pickFirstNonEmpty",
+			"signXRPayReview", "reviewXRPay",
+			"usePersonalAlipayRate", "applyPersonalAlipayRate",
+			"normalizeOrderAmount", "calculatePaymentAmounts", "calculateChannelPaymentAmounts", "paymentCustomerFeeEnabled", "OrderMerchantFees", "paymentCoveredOrderAmount", "paymentExchangeRate", "pickFirstNonEmpty",
 			"shouldMarkFulfilling", "shouldUseCNYPaymentCurrency", "validatePaymentAmountForChannel",
 			"validatePaymentCurrencyForChannel", "resolveExpireMinutes", "normalizePaymentStatus",
 			"isPaymentStatusValid", "shouldAutoFulfill", "isOrderFullyAutoFulfill",
 			"buildOrderSubject",
 		},
 		"payment_service_channel_rules.go": {
+			"xrDigest", "flexChannel", "ConcurrencyCheckoutKey", "xrActor", "xrProducts", "sameProduct", "xrEarliest", "state", "xrCents", "xrNext", "policy", "admit", "selectAmount",
 			"computeProductChannelIntersection",
 			"validateProductPaymentChannel", "validateWalletRechargeChannel",
 			"GetAllowedChannelsForProducts", "GetWalletRechargeChannels", "GetAllowedChannelIDsForOrder",

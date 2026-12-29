@@ -1,6 +1,7 @@
 package container
 
 import (
+	"github.com/dujiao-next/internal/accountguard"
 	"github.com/dujiao-next/internal/authz"
 	catalogproductbootstrap "github.com/dujiao-next/internal/bootstrap/catalogproduct"
 	mailbrandwiring "github.com/dujiao-next/internal/bootstrap/mailbrand"
@@ -16,6 +17,8 @@ import (
 	googleauthapp "github.com/dujiao-next/internal/modules/identity/googleauth/application"
 	telegramauthapp "github.com/dujiao-next/internal/modules/identity/telegramauth/application"
 	userauthapp "github.com/dujiao-next/internal/modules/identity/userauth/application"
+	sessionstore "github.com/dujiao-next/internal/modules/identity/userauth/browsersession/infrastructure/gormstore"
+	browsersession "github.com/dujiao-next/internal/modules/identity/userauth/browsersession/transport/http"
 	userauthcachestore "github.com/dujiao-next/internal/modules/identity/userauth/infrastructure/cachestore"
 	userauthgormstore "github.com/dujiao-next/internal/modules/identity/userauth/infrastructure/gormstore"
 	usertotpapp "github.com/dujiao-next/internal/modules/identity/userauth/totp/application"
@@ -27,6 +30,7 @@ import (
 	settingssecurity "github.com/dujiao-next/internal/modules/settings/schema/security"
 	uploadapp "github.com/dujiao-next/internal/modules/upload/application"
 	uploadlocal "github.com/dujiao-next/internal/modules/upload/infrastructure/localstore"
+	spendstore "github.com/dujiao-next/internal/modules/wallet/spendauth/infrastructure/gormstore"
 	"github.com/dujiao-next/internal/platform/database/gormdb"
 	"github.com/dujiao-next/internal/platform/ratelimit"
 )
@@ -108,14 +112,19 @@ func (c *Container) initIdentityAndCatalogServices() {
 	c.AuthService = adminauthapp.NewService(c.Config, c.AdminStore)
 	c.TOTPService = admintotpapp.NewService(c.Config, c.AdminStore, cache.Client())
 	c.UserTOTPService = usertotpapp.NewService(c.Config, c.UserStore, cache.Client())
+	c.WalletSpendConfirmations = spendstore.New(gormdb.DB, c.Config.Security.VerificationHMACKey, c.EmailSender, c.UserTOTPService)
 	c.TelegramAuthService = telegramauthapp.NewService(c.Config.TelegramAuth, telegramauthcache.Options()...)
 	c.GoogleAuthService = googleauthapp.NewService(c.Config.GoogleAuth)
+	c.BrowserSessions = browsersession.New(sessionstore.New(gormdb.DB), c.Config.CORS.AllowedOrigins)
 	c.UserAuthService = userauthapp.NewService(c.Config, c.UserStore, c.ExternalIdentityStore, c.EmailVerificationStore, c.SettingService, c.EmailSender, c.TelegramAuthService)
 	c.UserAuthService.SetVerificationQuota(ratelimit.New(cache.Client(), c.Config.Redis.Enabled))
 	c.UserAuthService.SetGoogleAuthService(c.GoogleAuthService)
 	c.UserAuthService.SetGoogleRedirectStore(userauthcachestore.NewGoogleRedirectStore())
 	c.UserAuthService.SetAuthUnitOfWork(userauthgormstore.New(gormdb.DB))
 	c.UserAuthService.SetEmailBrandResolver(c.EmailBrandResolver)
+	if err := accountguard.Install(gormdb.DB, c.EmailSender, c.UserTOTPService, ratelimit.New(cache.Client(), c.Config.Redis.Enabled), c.Config.Redis.Prefix); err != nil {
+		panic(err)
+	}
 	c.UploadService = uploadapp.NewService(uploadapp.Policy{
 		MaxSize:           c.Config.Upload.MaxSize,
 		AllowedTypes:      c.Config.Upload.AllowedTypes,

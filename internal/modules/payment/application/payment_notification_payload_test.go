@@ -733,7 +733,7 @@ func TestWalletRechargeEmailSavedTemplatesAndOlderJobs(t *testing.T) {
 	for _, locale := range []string{constants.LocaleZhCN, constants.LocaleZhTW, constants.LocaleEnUS} {
 		vars := notificationformat.BuildTestVariables(constants.NotificationEventWalletRechargeSuccess, locale)
 		body := notificationformat.RenderTemplate(defaults.Templates.WalletRechargeSuccess.ResolveLocaleTemplate(locale).Body, vars)
-		if !strings.Contains(body, "100.00 USD") || !strings.Contains(body, "101.60 USD") {
+		if !strings.Contains(body, "100.00 CNY") || !strings.Contains(body, "101.60 CNY") {
 			t.Fatalf("%s preview omitted an amount: %s", locale, body)
 		}
 		partial := map[string]interface{}{"recharge_no": "WR-EXAMPLE", "amount": "650.00"}

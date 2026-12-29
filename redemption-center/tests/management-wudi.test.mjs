@@ -9,7 +9,7 @@ import { WudiV2 } from '../server/wudi-v2.mjs';
 import { makeServer } from '../server/http.mjs';
 
 const source='ELL-PRIVATE-MANAGEMENT-TEST',actor='shop-admin:12';
-function fixture(t,main=false) {
+function fixture(t,main=false,provider='wudi') {
   const store=new Store(':memory:'),crypt=vault(randomBytes(32).toString('base64')),legacy=new MockPartner(store),calls=[];
   const controls={response:{ok:false,code:'INTENT_NOT_FOUND'},http:404};
   const partner=new WudiV2({key:'wpk_management_test_not_a_real_credential',fetchImpl:async(url,options)=>{
@@ -22,7 +22,7 @@ function fixture(t,main=false) {
   if(!main)partner.cardStatus=undefined;
   const service=new RedemptionService({store,vault:crypt,partner:legacy,linkPartner:partner,publicOrigin:'https://redeem.example.test',mock:true});
   legacy.seed(source);
-  const issued=service.issue([{reference:'management-v2',source_code:source,label:'Test'}])[0],card=service.card(issued.code);
+  const issued=service.issue([{reference:'management-v2',source_code:source,label:'Test',provider}])[0],card=service.card(issued.code);
   t.after(()=>store.close());
   const respond=(status)=>{controls.http=200;controls.response={ok:true,order:{id:'remote-order-1',status}};};
   return {store,crypt,legacy,service,card,calls,controls,respond,partner};
@@ -186,11 +186,11 @@ test('queries do not undo completion, disabling, invalidation or revocation',asy
 });
 
 test('submitted historical attempts continue to use the legacy card lookup',async t=>{
-  const f=fixture(t),links=f.service.links;f.service.links=null;
+  const f=fixture(t,false,'legacy');
   const device='management-legacy-device-abcdefghijklmnop';
   const p=await f.service.preview(f.crypt.decrypt(f.card.code_enc),device);
   const a=await f.service.preflight(p.attempt_id,JSON.stringify({demo:true,email:'test@example.invalid'}),device);
-  await f.service.redeem(a.attempt_id,a.confirmation,true,device);f.service.links=links;
+  await f.service.redeem(a.attempt_id,a.confirmation,true,device);
   await f.service.management.refresh(f.card.id,actor);
   assert.equal(f.calls.length,0);assert.equal(f.legacy.calls.at(-1).operation,'lookup');
 });

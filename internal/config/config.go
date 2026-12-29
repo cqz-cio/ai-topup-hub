@@ -256,9 +256,10 @@ func DefaultCORSAllowedHeaders() []string {
 
 // SecurityConfig 安全配置
 type SecurityConfig struct {
-	AbuseProtection AbuseProtectionConfig `mapstructure:"abuse_protection"`
-	LoginRateLimit  LoginRateLimitConfig  `mapstructure:"login_rate_limit"`
-	PasswordPolicy  PasswordPolicyConfig  `mapstructure:"password_policy"`
+	VerificationHMACKey string                `mapstructure:"verification_hmac_key"`
+	AbuseProtection     AbuseProtectionConfig `mapstructure:"abuse_protection"`
+	LoginRateLimit      LoginRateLimitConfig  `mapstructure:"login_rate_limit"`
+	PasswordPolicy      PasswordPolicyConfig  `mapstructure:"password_policy"`
 }
 
 // LoginRateLimitConfig 登录限流配置
@@ -402,6 +403,7 @@ func Load() *Config {
 	viper.SetDefault("security.login_rate_limit.window_seconds", 300)
 	viper.SetDefault("security.login_rate_limit.max_attempts", 5)
 	viper.SetDefault("security.login_rate_limit.block_seconds", 900)
+	viper.SetDefault("security.verification_hmac_key", "")
 	viper.SetDefault("security.password_policy.min_length", 8)
 	viper.SetDefault("security.password_policy.require_upper", true)
 	viper.SetDefault("security.password_policy.require_lower", true)

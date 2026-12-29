@@ -11,6 +11,7 @@ import (
 // receive the same port bound to their transaction through Transaction.
 type Repository interface {
 	EarningsRepository
+	AuthorizeOrderSpend(SpendScope, string) error
 	GetAccountByUserID(userID uint) (*walletdomain.Account, error)
 	GetAccountByUserIDForUpdate(userID uint) (*walletdomain.Account, error)
 	GetAccountsByUserIDs(userIDs []uint) ([]walletdomain.Account, error)

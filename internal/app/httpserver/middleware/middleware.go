@@ -1,6 +1,8 @@
 package middleware
 
 import (
+	"github.com/dujiao-next/internal/accountguard"
+	browsersession "github.com/dujiao-next/internal/modules/identity/userauth/browsersession/transport/http"
 	"net/http"
 	"strconv"
 	"strings"
@@ -200,6 +202,21 @@ func JWTAuthMiddleware(secretKey string, adminRepo admincontract.Store) gin.Hand
 			return
 		}
 
+		// Enrollment is only possible via the operator-controlled channel. Do not
+		// trust an admin JWT or cached role issued before two-step enrollment.
+		if accountguard.AdminRequired() {
+			current, err := adminRepo.GetByID(claims.AdminID)
+			if err != nil || current == nil || current.TOTPEnabledAt == nil || claims.IssuedAt == nil || claims.IssuedAt.Unix() < current.TOTPEnabledAt.Unix() || claims.TokenVersion != current.TokenVersion || !isIssuedAfterInvalidBefore(claims.IssuedAt, current.TokenInvalidBefore) {
+				response.Unauthorized(c, "后台已启用强制两步验证，请绑定验证器后重新登录")
+				c.Abort()
+				return
+			}
+			c.Set("admin_id", current.ID)
+			c.Set("username", current.Username)
+			c.Set(adminIsSuperContextKey, current.IsSuper)
+			c.Next()
+			return
+		}
 		if cached, hit, cacheErr := cache.GetAdminAuthState(c.Request.Context(), claims.AdminID); cacheErr == nil && hit && cached != nil {
 			if claims.TokenVersion != cached.TokenVersion || !isIssuedAfterInvalidBeforeUnix(claims.IssuedAt, cached.TokenInvalidBefore) {
 				msg := i18n.T(i18n.ResolveLocale(c), "error.token_revoked")
@@ -322,6 +339,9 @@ func AdminRBACMiddleware(authzService *authz.Service) gin.HandlerFunc {
 func OptionalUserJWTAuthMiddleware(secretKey string, userRepo usercontract.Store) gin.HandlerFunc {
 	authenticate := UserJWTAuthMiddleware(secretKey, userRepo)
 	return func(c *gin.Context) {
+		if browsersession.Optional(c) {
+			return
+		}
 		if c.GetHeader(authHeaderKey) == "" {
 			c.Next()
 			return
@@ -333,6 +353,9 @@ func OptionalUserJWTAuthMiddleware(secretKey string, userRepo usercontract.Store
 // UserJWTAuthMiddleware 用户 JWT 鉴权中间件
 func UserJWTAuthMiddleware(secretKey string, userRepo usercontract.Store) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		if browsersession.Authenticate(c) {
+			return
+		}
 		if secretKey == "" {
 			msg := i18n.T(i18n.ResolveLocale(c), "error.jwt_secret_missing")
 			response.Unauthorized(c, msg)
@@ -380,25 +403,6 @@ func UserJWTAuthMiddleware(secretKey string, userRepo usercontract.Store) gin.Ha
 			return
 		}
 
-		if cached, hit, cacheErr := cache.GetUserAuthState(c.Request.Context(), claims.UserID); cacheErr == nil && hit && cached != nil {
-			if !isActiveUserStatus(cached.Status) {
-				msg := i18n.T(i18n.ResolveLocale(c), "error.user_disabled")
-				response.Unauthorized(c, msg)
-				c.Abort()
-				return
-			}
-			if claims.TokenVersion != cached.TokenVersion || !isIssuedAfterInvalidBeforeUnix(claims.IssuedAt, cached.TokenInvalidBefore) {
-				msg := i18n.T(i18n.ResolveLocale(c), "error.token_revoked")
-				response.Unauthorized(c, msg)
-				c.Abort()
-				return
-			}
-			c.Set("user_id", claims.UserID)
-			c.Set("user_email", claims.Email)
-			c.Next()
-			return
-		}
-
 		user, err := userRepo.GetByID(claims.UserID)
 		if err != nil || user == nil {
 			msg := i18n.T(i18n.ResolveLocale(c), "error.token_invalid")
@@ -418,7 +422,7 @@ func UserJWTAuthMiddleware(secretKey string, userRepo usercontract.Store) gin.Ha
 			c.Abort()
 			return
 		}
-		_ = cache.SetUserAuthState(c.Request.Context(), cache.BuildUserAuthState(user))
+		browsersession.BindBearer(c, claims.UserID, tokenString)
 
 		c.Set("user_id", claims.UserID)
 		c.Set("user_email", claims.Email)

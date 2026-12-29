@@ -59,7 +59,9 @@ const refundTypeLabel = (item: AdminOrderRefund | null) => {
   return code || '-'
 }
 
+let listSequence = 0
 const fetchRefunds = async (page = 1, options: ListFetchOptions = {}) => {
+  const request = ++listSequence
   if (!options.preserveRows) loading.value = true
   try {
     const response = await adminAPI.getOrderRefunds({
@@ -73,15 +75,19 @@ const fetchRefunds = async (page = 1, options: ListFetchOptions = {}) => {
       created_from: toRFC3339(filters.createdFrom),
       created_to: toRFC3339(filters.createdTo),
     })
+    if (request !== listSequence) return false
     refunds.value = response.data.data || []
     pagination.value = response.data.pagination || pagination.value
+    return true
   } catch {
+    if (request !== listSequence) return false
     if (!options.preserveRows) {
       refunds.value = []
       pagination.value = { page: 1, page_size: pagination.value.page_size, total: 0, total_page: 0 }
     }
+    return false
   } finally {
-    if (!options.preserveRows) loading.value = false
+    if (request === listSequence) loading.value = false
   }
 }
 

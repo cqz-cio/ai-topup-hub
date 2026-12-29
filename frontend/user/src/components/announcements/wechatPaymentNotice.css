@@ -1,0 +1,46 @@
+.pay-entry, .pay-entry * { box-sizing: border-box; }
+.pay-entry { position: fixed; inset: 0; margin: auto; padding: 0; width: min(476px,calc(100vw - 32px)); max-width: none; max-height: min(92dvh,650px); overflow: auto; overscroll-behavior: contain; border: 1px solid #d5eeea; border-radius: 22px; color: #143f42; background: #fcfefd; box-shadow: 0 25px 85px -20px rgb(4 44 48 / 52%), 0 3px 13px rgb(6 48 54 / 14%); font-family: 'Microsoft YaHei UI','Microsoft YaHei','PingFang SC',system-ui,sans-serif; text-align: left; }
+.pay-entry::backdrop { background: rgb(10 44 52 / 45%); backdrop-filter: blur(3px); }
+.pay-entry h2, .pay-entry p { margin: 0; }
+.pay-entry :is(button,a) { font: inherit; cursor: pointer; }
+.pay-entry :is(button,a):focus-visible { outline: 3px solid #00888a; outline-offset: 3px; }
+.pay-entry h2:focus { outline: none; }
+.pe-head { position: relative; isolation: isolate; display: flex; align-items: center; gap: 9px; min-height: 56px; padding: 0 17px 0 28px; overflow: hidden; background: linear-gradient(105deg,#e0f6ef 0%,#dcf5ef 56%,#caeeee 100%); border-bottom: 1px solid #c2e3df; }
+.pe-tide { position: absolute; z-index: -1; inset: 0 0 auto auto; width: 212px; height: 100%; opacity: .55; }
+.pe-bullhorn { height: 23px; width: 23px; color: #176468; }
+.pe-section { color: #1b5960; font-size: 14px; font-weight: 700; letter-spacing: .08em; }
+.pe-close { display: grid; place-items: center; flex: none; color: #275658; margin-left: auto; width: 44px; height: 44px; border: 0; background: transparent; border-radius: 50%; }
+.pe-close:hover { background: rgb(255 255 255 / 56%); }
+.pe-close svg { width: 19px; height: 19px; }
+.pe-main { padding: 26px 28px 0; }
+.pay-entry h2 { font-size: 30px; line-height: 1.38; font-weight: 720; letter-spacing: -.035em; color: #113f42; }
+.pay-entry .pe-intro { margin-top: 11px; font-size: 16px; line-height: 1.8; color: #324f52; }
+.pe-time { display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px; margin-top: 21px; border: 1px solid #cde6df; border-radius: 12px; background: #eff8f4; }
+.pe-time svg { flex: none; width: 20px; height: 20px; margin-top: 2px; color: #25756e; }
+.pe-time strong { display: block; color: #215c55; font-size: 16px; line-height: 1.5; font-weight: 700; }
+.pay-entry .pe-time p { font-size: 13px; line-height: 1.65; margin-top: 3px; color: #496560; }
+.pe-actions { display: grid; grid-template-columns: 1.45fr 1fr; gap: 11px; padding: 22px 28px; }
+.pe-actions :is(button,a) { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 0; min-height: 46px; padding: 8px 10px; border-radius: 11px; font-weight: 700; font-size: 15px; line-height: 1.4; }
+.pe-contact { text-decoration: none; background: #116267; color: #fff; border: 1px solid #0e5a5f; }
+.pe-contact:hover { background: #0d5357; }
+.pe-contact svg { width: 18px; height: 18px; }
+.pe-continue { background: #fff; color: #214c4f; border: 1px solid #b8d0cb; }
+.pe-continue:hover { background: #f2f8f6; }
+.pe-foot { padding: 0 28px; background: #f5faf8; border-top: 1px solid #dce9e5; }
+.pe-guide { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 44px; gap: 10px; padding: 0; border: 0; background: transparent; color: #416760; font-size: 13px !important; text-align: left; }
+.pe-guide:hover { color: #0e5a5f; text-decoration: underline; }
+.pe-guide span { display: inline-flex; align-items: center; gap: 7px; }
+.pe-guide svg { width: 15px; height: 15px; }
+@media (max-width: 510px) {
+  .pay-entry { border-radius: 19px; }
+  .pe-head { padding-inline: 20px 9px; min-height: 51px; }
+  .pe-main { padding: 23px 20px 0; }
+  .pay-entry h2 { font-size: 26px; }
+  .pay-entry .pe-intro { margin-top: 10px; font-size: 15px; line-height: 1.7; }
+  .pe-time { margin-top: 17px; padding: 12px; gap: 9px; }
+  .pe-time strong { font-size: 15px; }
+  .pe-actions { padding: 18px 20px 20px; gap: 9px; }
+  .pe-actions :is(button,a) { font-size: 14px; min-height: 45px; padding-inline: 6px; }
+  .pe-foot { padding-inline: 20px; }
+}
+:global(html:has(.pay-entry[open])) { overflow: hidden; }

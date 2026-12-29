@@ -10,6 +10,7 @@ import (
 	couponcontract "github.com/dujiao-next/internal/modules/coupon/contract"
 	telegramauthapp "github.com/dujiao-next/internal/modules/identity/telegramauth/application"
 	userauthapp "github.com/dujiao-next/internal/modules/identity/userauth/application"
+	paymentdomain "github.com/dujiao-next/internal/modules/payment/domain"
 	promotioncontract "github.com/dujiao-next/internal/modules/promotion/contract"
 	"github.com/dujiao-next/internal/platform/http/ginutil"
 	"github.com/dujiao-next/internal/platform/http/response"
@@ -77,6 +78,7 @@ var channelPaymentCreateErrorRules = []mappedChannelError{
 	channelErrorRule(ErrOrderStatusInvalid, http.StatusBadRequest, response.CodeBadRequest, "order_status_invalid", "error.order_status_invalid"),
 	channelErrorRule(ErrPaymentChannelNotFound, http.StatusNotFound, response.CodeNotFound, "payment_method_unavailable", "error.payment_channel_not_found"),
 	channelErrorRule(ErrPaymentChannelInactive, http.StatusBadRequest, response.CodeBadRequest, "payment_method_unavailable", "error.payment_channel_inactive"),
+	channelErrorRule(paymentdomain.ErrXRPayAmountBusy, http.StatusConflict, response.CodeBadRequest, "payment_channel_busy", "error.payment_channel_busy"),
 	channelErrorRule(ErrPaymentProviderUnsupported, http.StatusBadRequest, response.CodeBadRequest, "payment_method_unavailable", "error.payment_provider_not_supported"),
 	channelErrorRule(ErrPaymentChannelConfigInvalid, http.StatusBadRequest, response.CodeBadRequest, "payment_method_unavailable", "error.payment_channel_config_invalid"),
 	channelErrorRule(ErrPaymentGatewayRequestFailed, http.StatusBadRequest, response.CodeBadRequest, "payment_create_failed", "error.payment_gateway_request_failed"),

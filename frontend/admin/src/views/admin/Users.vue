@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useAdminAuthStore } from '@/stores/auth'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useDebounceFn } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
@@ -22,6 +23,7 @@ import { confirmAction } from '@/utils/confirm'
 import { useFormValidation, rules } from '@/composables/useFormValidation'
 import { ArrowDown, ArrowUp, ChevronsUpDown } from 'lucide-vue-next'
 
+const auth = useAdminAuthStore()
 const { t, locale } = useI18n()
 const xBadge = computed(() => {
   if (locale.value === 'en-US') return { label: 'Customer', title: 'Registered via the X invite link' }
@@ -91,7 +93,9 @@ const { errors: formErrors, validate, clearErrors } = useFormValidation({
   nickname: [rules.required('This field is required')],
 })
 
+let listSequence = 0
 const fetchUsers = async (page = 1, options: ListFetchOptions = {}) => {
+  const request = ++listSequence
   if (!options.preserveRows) loading.value = true
   try {
     const response = await adminAPI.getUsers({
@@ -107,13 +111,17 @@ const fetchUsers = async (page = 1, options: ListFetchOptions = {}) => {
       sort_by: sort.by || undefined,
       sort_order: sort.by ? sort.order : undefined,
     })
+    if (request !== listSequence) return false
     users.value = response.data.data || []
     pagination.value = response.data.pagination || pagination.value
     selectedIds.value = []
+    return true
   } catch {
+    if (request !== listSequence) return false
     if (!options.preserveRows) users.value = []
+    return false
   } finally {
-    if (!options.preserveRows) loading.value = false
+    if (request === listSequence) loading.value = false
   }
 }
 
@@ -457,7 +465,7 @@ onMounted(() => {
                 <Button as-child size="sm" variant="outline">
                   <router-link :to="userDetailLink(user.id)">{{ t('admin.users.actions.detail') }}</router-link>
                 </Button>
-                <Button size="sm" variant="outline" @click="openEditModal(user)">
+                <Button size="sm" variant="outline" :disabled="!auth.hasPermission('PUT:/admin/users/:id')" @click="openEditModal(user)">
                   {{ t('admin.users.actions.edit') }}
                 </Button>
               </div>
@@ -481,7 +489,7 @@ onMounted(() => {
               size="sm"
               variant="outline"
               class="border-emerald-200 text-emerald-700 hover:bg-emerald-50"
-              @click="batchUpdateStatus('active')"
+              :disabled="!auth.hasPermission('PUT:/admin/users/batch-status')" @click="batchUpdateStatus('active')"
             >
               {{ t('admin.users.batch.enable') }}
             </Button>
@@ -489,7 +497,7 @@ onMounted(() => {
               size="sm"
               variant="outline"
               class="border-destructive/40 text-destructive hover:bg-destructive/10"
-              @click="batchUpdateStatus('disabled')"
+              :disabled="!auth.hasPermission('PUT:/admin/users/batch-status')" @click="batchUpdateStatus('disabled')"
             >
               {{ t('admin.users.batch.disable') }}
             </Button>

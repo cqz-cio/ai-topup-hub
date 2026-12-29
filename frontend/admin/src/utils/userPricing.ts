@@ -10,6 +10,20 @@ export interface UserPriceDraft {
   price: string
 }
 
+export const defaultAlipayRate = '0.60'
+
+export function normalizeAlipayRate(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const text = value.trim()
+  if (!/^(?:\d{1,3}(?:\.\d{0,2})?|\.\d{1,2})$/.test(text) || Number(text) > 100) return null
+  return Number(text).toFixed(2)
+}
+
+export interface UserPricingUpdate {
+  prices?: ReturnType<typeof buildUserPricePayload>['prices']
+  alipay_fee_rate?: string
+}
+
 // Merge visible edits with saved prices, including products outside the current list.
 export function buildUserPricePayload(saved: UserPriceInput[], drafts: UserPriceDraft[]) {
   const prices = new Map<string, { product_id: number; sku_id: number; price_amount: string }>()

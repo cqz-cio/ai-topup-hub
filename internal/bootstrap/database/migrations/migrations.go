@@ -9,10 +9,9 @@ import (
 	"github.com/dujiao-next/internal/constants"
 	cardsecretdomain "github.com/dujiao-next/internal/modules/cardsecret/domain"
 	cartdomain "github.com/dujiao-next/internal/modules/cart/domain"
-	externalidentitydomain "github.com/dujiao-next/internal/modules/identity/externalidentity/domain"
-
 	categorydomain "github.com/dujiao-next/internal/modules/catalog/category/domain"
 	productdomain "github.com/dujiao-next/internal/modules/catalog/product/domain"
+	externalidentitydomain "github.com/dujiao-next/internal/modules/identity/externalidentity/domain"
 	orderdomain "github.com/dujiao-next/internal/modules/order/domain"
 	paymentdomain "github.com/dujiao-next/internal/modules/payment/domain"
 	procurementdomain "github.com/dujiao-next/internal/modules/procurement/domain"
@@ -908,4 +907,53 @@ func ensureCategoryParentMigration() error {
 		},
 	}
 	return gormdb.DB.Save(&doneMarker).Error
+}
+
+// Keep the first transition to active even when a supplier imports a draft
+// directly, or the admin toggles several products in a single statement.
+func recordProductListings(db *gorm.DB) error {
+	return db.Transaction(func(tx *gorm.DB) error {
+		var statements []string
+		switch tx.Dialector.Name() {
+		case "sqlite":
+			statements = []string{
+				`CREATE TRIGGER IF NOT EXISTS product_first_listing_insert
+      AFTER INSERT ON products WHEN NEW.is_active AND NEW.first_listed_at IS NULL
+      BEGIN
+        UPDATE products SET first_listed_at = strftime('%Y-%m-%d %H:%M:%f+00:00','now')
+        WHERE id = NEW.id AND first_listed_at IS NULL;
+      END`,
+				`CREATE TRIGGER IF NOT EXISTS product_first_listing_activate
+      AFTER UPDATE OF is_active ON products
+      WHEN NEW.is_active AND NOT OLD.is_active AND NEW.first_listed_at IS NULL
+      BEGIN
+        UPDATE products SET first_listed_at = strftime('%Y-%m-%d %H:%M:%f+00:00','now')
+        WHERE id = NEW.id AND first_listed_at IS NULL;
+      END`,
+			}
+		case "postgres":
+			statements = []string{
+				`CREATE OR REPLACE FUNCTION product_first_listing() RETURNS trigger AS $$
+      BEGIN
+       IF NEW.is_active AND NEW.first_listed_at IS NULL THEN
+         NEW.first_listed_at := CURRENT_TIMESTAMP;
+       END IF;
+       RETURN NEW;
+      END;
+      $$ LANGUAGE plpgsql`,
+				`DROP TRIGGER IF EXISTS product_first_listing_write ON products`,
+				`CREATE TRIGGER product_first_listing_write BEFORE INSERT OR UPDATE OF is_active
+      ON products FOR EACH ROW EXECUTE FUNCTION product_first_listing()`,
+			}
+		}
+		for _, stmt := range statements {
+			if err := tx.Exec(stmt).Error; err != nil {
+				return err
+			}
+		}
+		// A pre-existing live product must not look new on the upgrade date.
+		// Drafts stay unset until their first publication.
+		return tx.Exec(`UPDATE products SET first_listed_at = created_at
+    WHERE is_active = TRUE AND deleted_at IS NULL AND first_listed_at IS NULL`).Error
+	})
 }

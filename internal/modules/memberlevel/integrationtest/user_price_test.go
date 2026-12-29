@@ -3,6 +3,7 @@ package integrationtest
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -235,4 +236,81 @@ func TestPublicCatalogPersonalPricesDoNotLeakOrStackDiscounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(a.ID, "20.00", false)
+}
+
+func TestUserAlipayFeeAdmin(t *testing.T) {
+	svc, db, a, b, product := userPriceFixture(t)
+	router := gin.New()
+	memberlevelhttp.RegisterUserPriceAdminRoutes(router.Group("/admin"), memberlevelhttp.NewUserPriceAdminHandler(svc))
+	request := func(id uint, query, body string, want int) json.RawMessage {
+		t.Helper()
+		method := http.MethodGet
+		if body != "" {
+			method = http.MethodPut
+		}
+		req := httptest.NewRequest(method, fmt.Sprintf("/admin/users/%d/prices%s", id, query), strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		var result struct {
+			Code int             `json:"status_code"`
+			Data json.RawMessage `json:"data"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil || result.Code != want {
+			t.Fatalf("body %s, response %s", body, w.Body.String())
+		}
+		return result.Data
+	}
+	check := func(id uint, rate string, count int) {
+		t.Helper()
+		data := request(id, "?include_fee=1", "", 0)
+		var got struct {
+			Rate   string `json:"alipay_fee_rate"`
+			Prices []struct {
+				Price string `json:"price_amount"`
+			} `json:"prices"`
+		}
+		if json.Unmarshal(data, &got) != nil || got.Rate != rate || len(got.Prices) != count || (count == 1 && got.Prices[0].Price != "125.00") {
+			t.Fatalf("user %d expected %s and %d prices, got %s", id, rate, count, data)
+		}
+	}
+	check(a.ID, "0.60", 0)
+	request(a.ID, "", fmt.Sprintf(`{"alipay_fee_rate":"0.30","prices":[{"product_id":%d,"sku_id":0,"price_amount":"125.00"}]}`, product.ID), 0)
+	check(a.ID, "0.30", 1)
+	check(b.ID, "0.60", 0)
+	legacy := request(a.ID, "", "", 0)
+	if len(legacy) == 0 || legacy[0] != '[' {
+		t.Fatalf("changed legacy response: %s", legacy)
+	}
+	var firstID uint
+	if err := db.Table("user_product_prices").Select("id").Where("user_id = ?", a.ID).Scan(&firstID).Error; err != nil || firstID == 0 {
+		t.Fatal("initial price", err)
+	}
+	request(a.ID, "", `{"alipay_fee_rate":"0"}`, 0)
+	check(a.ID, "0.00", 1)
+	var count int64
+	if err := db.Table("user_product_prices").Where("id = ?", firstID).Count(&count).Error; err != nil || count != 1 {
+		t.Fatal("fee-only edit replaced prices", err)
+	}
+	// Saving an unrelated stale user profile must not erase the override.
+	if err := db.Save(&a).Error; err != nil {
+		t.Fatal(err)
+	}
+	check(a.ID, "0.00", 1)
+	for _, value := range []string{`""`, `"-0.1"`, `"0.601"`, `"100.01"`, `"0.2%"`, `"1e2"`, `0.60`, `null`, `false`} {
+		request(a.ID, "", `{"prices":[],"alipay_fee_rate":`+value+`}`, 400)
+	}
+	request(a.ID, "", `{"prices":null,"alipay_fee_rate":"0.35"}`, 400)
+	request(a.ID, "", `{"prices":[{"product_id":987654321,"price_amount":"22.22"}],"alipay_fee_rate":"0.35"}`, 400)
+	request(999999, "", `{"alipay_fee_rate":"0.35"}`, 404)
+	check(a.ID, "0.00", 1)
+	request(a.ID, "", `{"prices":[]}`, 0)
+	check(a.ID, "0.00", 0)
+	request(a.ID, "", `{"alipay_fee_rate":"100"}`, 0)
+	check(a.ID, "100.00", 0)
+	request(a.ID, "", `{"alipay_fee_rate":"0.6"}`, 0)
+	check(a.ID, "0.60", 0)
+	if bp, err := svc.GetUserAlipayFeeRate(a.ID); err != nil || bp != nil {
+		t.Fatal("restore should use channel default", bp, err)
+	}
 }

@@ -50,6 +50,34 @@ func (m readinessConnections) Open(id uint) (pc.UpstreamConnection, error) {
 
 type readinessNotifier struct{ calls int }
 
+type shortageUnits struct {
+	readinessNotifier
+	required, available, currency string
+}
+
+func (n *shortageUnits) NotifyBalanceShortage(_ context.Context, _ uint, required, available, currency string) string {
+	n.required, n.available, n.currency = required, available, currency
+	return "pending"
+}
+
+func TestBalanceShortageNoticeUsesSupplierCurrency(t *testing.T) {
+	item := readinessItem(1, "106.66", 2)
+	item.SupplierCurrency = "USD"
+	item.SupplierUnitCost = money.FromDecimal(decimal.RequireFromString("15.92"))
+	orders := readinessOrders{order: &pd.LocalOrder{ID: 1, Currency: "CNY", Items: []pd.LocalOrderItem{item}}}
+	balance := &readinessBalance{amount: "31.83", currency: "USD"}
+	svc := NewService(Options{Orders: orders, ProductMappings: readinessMappings{1: 7}, Connections: readinessConnections{7: balance}})
+	notice := &shortageUnits{}
+	svc.SetBalanceNotifier(notice)
+	if svc.CheckPaymentBalance(context.Background(), 1) == nil || notice.required != "31.84" || notice.available != "31.83" || notice.currency != "USD" {
+		t.Fatalf("wrong shortage: %+v", notice)
+	}
+	balance.amount = "31.84"
+	if err := svc.CheckPaymentBalance(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (n *readinessNotifier) NotifyBalanceShortage(context.Context, uint, string, string, string) string {
 	n.calls++
 	return "pending"

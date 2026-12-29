@@ -1,7 +1,9 @@
 package httpserver
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -17,6 +19,7 @@ import (
 	"github.com/dujiao-next/internal/app/httpserver/middleware"
 	"github.com/dujiao-next/internal/authz"
 	contenttransport "github.com/dujiao-next/internal/modules/content/transport/http"
+	d "github.com/dujiao-next/internal/modules/coupon/domain"
 	admincontract "github.com/dujiao-next/internal/modules/identity/admin/contract"
 	admindomain "github.com/dujiao-next/internal/modules/identity/admin/domain"
 	adminstore "github.com/dujiao-next/internal/modules/identity/admin/infrastructure/gormstore"
@@ -272,4 +275,35 @@ func newContentRouteAccessRouter(adminRepo admincontract.Store, authzService *au
 	})
 	contenttransport.RegisterAdminRoutes(admin, contenttransport.NewAdminHandler(nil, nil, nil, nil))
 	return router
+}
+
+type progressFixture struct {
+	seen uint
+	down bool
+}
+
+func (p *progressFixture) RewardProgress(_ context.Context, uid uint, _ time.Time) (d.RewardProgress, error) {
+	p.seen = uid
+	if p.down {
+		return d.RewardProgress{}, errors.New("private storage error")
+	}
+	return d.RewardProgress{Eligible: true, Spend: 13570}, nil
+}
+func TestRewardProgressAuthenticated(t *testing.T) {
+	for _, tc := range []struct {
+		enabled, login, fail bool
+		want                 uint
+	}{{false, true, false, 0}, {true, false, false, 0}, {true, true, false, 9}, {true, true, true, 9}} {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest("GET", "/api/v1/me/rewards?user_id=22", nil)
+		if tc.login {
+			c.Set("user_id", uint(9))
+		}
+		f := &progressFixture{down: tc.fail}
+		memberRewardProgress(f, func() bool { return tc.enabled })(c)
+		if f.seen != tc.want || !strings.Contains(w.Header().Get("Cache-Control"), "no-store") || strings.Contains(w.Body.String(), "private storage") || strings.Contains(w.Body.String(), "13570") != (tc.want > 0 && !tc.fail) {
+			t.Fatal(tc, w.Body.String())
+		}
+	}
 }

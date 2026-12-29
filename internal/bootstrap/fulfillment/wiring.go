@@ -16,6 +16,14 @@ type fulfillmentManualCreatorAdapter struct {
 	svc *fulfillmentapp.Service
 }
 
+func (a fulfillmentManualCreatorAdapter) MarkDelivered(orderID, adminID uint, req fulfillmenttransport.MarkDeliveredRequest) error {
+	return mapFulfillmentTransportError(a.svc.MarkDelivered(fulfillmentapp.MarkDeliveredInput{
+		OrderID: orderID, AdminID: adminID, ParentID: req.ParentID, OrderNo: req.OrderNo,
+		ExpectedStatus: req.ExpectedStatus, Payload: req.Payload, Remark: req.Remark,
+		Confirmed: req.Confirmed, StockUnused: req.StockUnused,
+	}))
+}
+
 func (a fulfillmentManualCreatorAdapter) CreateManual(input fulfillmenttransport.CreateManualInput) (*fulfillmentdomain.Fulfillment, error) {
 	res, err := a.svc.CreateManual(fulfillmentapp.CreateManualInput{
 		OrderID:      input.OrderID,
@@ -44,6 +52,7 @@ func mapFulfillmentTransportError(err error) error {
 		target error
 	}{
 		{fulfillmentapp.ErrFulfillmentExists, fulfillmenttransport.ErrFulfillmentExists},
+		{fulfillmentapp.ErrManualDeliveryBlocked, fulfillmenttransport.ErrManualDeliveryBlocked},
 		{fulfillmentapp.ErrFulfillmentInvalid, fulfillmenttransport.ErrFulfillmentInvalid},
 		{fulfillmentapp.ErrOrderStatusInvalid, fulfillmenttransport.ErrOrderStatusInvalid},
 		{fulfillmentapp.ErrOrderNotFound, fulfillmenttransport.ErrOrderNotFound},

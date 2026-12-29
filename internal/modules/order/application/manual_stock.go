@@ -1,14 +1,17 @@
 package application
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 
-	orderdomain "github.com/dujiao-next/internal/modules/order/domain"
-
-	productcontract "github.com/dujiao-next/internal/modules/catalog/product/contract"
-
 	"github.com/dujiao-next/internal/constants"
+	cardcontract "github.com/dujiao-next/internal/modules/cardsecret/contract"
+	carddomain "github.com/dujiao-next/internal/modules/cardsecret/domain"
+	productcontract "github.com/dujiao-next/internal/modules/catalog/product/contract"
+	orderdomain "github.com/dujiao-next/internal/modules/order/domain"
+	"github.com/dujiao-next/internal/shared/money"
+	"github.com/shopspring/decimal"
 )
 
 type manualStockSummary struct {
@@ -116,4 +119,65 @@ func applyManualStockByItems(
 		}
 	}
 	return nil
+}
+
+var errMappedStockChanged = fmt.Errorf("mapped stock reservation changed: %w", ErrCardSecretInsufficient)
+
+type MappedStockCounter interface {
+	CountMappedAvailable(productID, skuID uint) (int, error)
+}
+
+func (s *OrderService) SetMappedStock(stock MappedStockCounter) { s.mappedStock = stock }
+
+// Price tiers use the entire requested quantity. Split the already priced line before
+// coupon allocation and reseller snapshots, so each child has a single delivery route.
+func splitStockPlan(plan childOrderPlan, stocked int) []childOrderPlan {
+	var plans []childOrderPlan
+	for stocked > 0 {
+		n := min(stocked, 100)
+		part := plan
+		part.Item.Quantity = n
+		part.Item.FulfillmentType = constants.FulfillmentTypeAuto
+		part.Item.MappedStock = true
+		fraction := func(remaining *decimal.Decimal) decimal.Decimal {
+			total := *remaining
+			value := total.Mul(decimal.NewFromInt(int64(n))).Div(decimal.NewFromInt(int64(plan.Item.Quantity))).Round(2)
+			*remaining = total.Sub(value)
+			return value
+		}
+		part.TotalAmount = fraction(&plan.TotalAmount)
+		part.MemberDiscount = fraction(&plan.MemberDiscount)
+		part.PromotionDiscount = fraction(&plan.PromotionDiscount)
+		part.WholesaleDiscount = fraction(&plan.WholesaleDiscount)
+		part.Item.OriginalTotalPrice = money.FromDecimal(fraction(&plan.Item.OriginalTotalPrice.Decimal))
+		part.Item.TotalPrice = money.FromDecimal(part.TotalAmount)
+		if plan.Item.CostTotal != nil {
+			remainder := plan.Item.CostTotal.Decimal
+			v := money.FromDecimal(fraction(&remainder))
+			rest := money.FromDecimal(remainder)
+			part.Item.CostTotal = &v
+			plan.Item.CostTotal = &rest
+		}
+		plans = append(plans, part)
+		plan.Item.Quantity -= n
+		stocked -= n
+	}
+	if plan.Item.Quantity > 0 {
+		plan.Item.TotalPrice = money.FromDecimal(plan.TotalAmount)
+		plans = append(plans, plan)
+	}
+	return plans
+}
+
+func selectOrderCards(store cardcontract.Repository, plan childOrderPlan) ([]carddomain.Secret, error) {
+	if !plan.Item.MappedStock {
+		return store.ListAvailableByProductForUpdate(plan.Item.ProductID, plan.Item.SKUID, plan.Item.Quantity)
+	}
+	stock, ok := store.(interface {
+		ListMappedForUpdate(uint, uint, int) ([]carddomain.Secret, error)
+	})
+	if !ok {
+		return nil, ErrCardSecretInsufficient
+	}
+	return stock.ListMappedForUpdate(plan.Item.ProductID, plan.Item.SKUID, plan.Item.Quantity)
 }

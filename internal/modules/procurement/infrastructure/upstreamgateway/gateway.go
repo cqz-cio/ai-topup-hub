@@ -59,14 +59,14 @@ func (s *session) CreateOrder(ctx context.Context, request procurementcontract.C
 	result, err := s.adapter.CreateOrder(ctx, upstream.CreateUpstreamOrderReq{
 		SKUID: request.SKUID, Quantity: request.Quantity, ManualFormData: request.ManualFormData,
 		DownstreamOrderNo: request.DownstreamOrderNo, TraceID: request.TraceID, CallbackURL: request.CallbackURL,
-		MaxAmount: request.MaxAmount, Currency: request.Currency,
+		MaxAmount: request.MaxAmount, MaxAmountCurrency: request.MaxAmountCurrency, Currency: request.Currency,
 	})
 	if err != nil {
 		return nil, err
 	}
 	response := &procurementcontract.CreateOrderResult{
 		OK: result.OK, OrderID: result.OrderID, OrderNo: result.OrderNo,
-		Status: result.Status, Amount: result.Amount, Currency: result.Currency,
+		Status: result.Status, Amount: result.Amount, Currency: result.Currency, CNYRate: result.CNYRate,
 		ErrorCode: result.ErrorCode, ErrorMessage: result.ErrorMessage,
 	}
 	if result.Fulfillment != nil {

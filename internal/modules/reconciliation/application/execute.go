@@ -111,6 +111,9 @@ func compareOrder(job *reconciliationdomain.Job, order *reconciliationcontract.P
 }
 
 func sameCurrency(order *reconciliationcontract.ProcurementOrder, detail *reconciliationcontract.UpstreamOrder) bool {
+	if detail.AmountInOriginalCurrency && detail.Currency == "" {
+		return strings.TrimSpace(order.Currency) != ""
+	}
 	// Older native-protocol records may not have stored a currency.
 	return strings.TrimSpace(order.Currency) == "" || strings.EqualFold(strings.TrimSpace(order.Currency), strings.TrimSpace(detail.Currency))
 }

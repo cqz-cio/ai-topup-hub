@@ -46,8 +46,9 @@ func (r *Resolver) ResolveEmailBrand(ctx context.Context, scope mailbrand.Scope)
 		return mailbrand.Brand{}, err
 	}
 	return mailbrand.Brand{
-		SiteName: strings.TrimSpace(brand.SiteName),
-		SiteURL:  mainStorefrontMailURL,
+		SiteName:  strings.TrimSpace(brand.SiteName),
+		SiteURL:   mainStorefrontMailURL,
+		MainStore: true,
 	}, nil
 }
 

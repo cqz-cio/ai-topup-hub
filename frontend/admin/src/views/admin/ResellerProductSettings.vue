@@ -219,7 +219,9 @@ const buildPayload = () => ({
   ],
 })
 
+let listSequence = 0
 const fetchRows = async (page = 1, options: ListFetchOptions = {}) => {
+  const request = ++listSequence
   if (!options.preserveRows) loading.value = true
   try {
     const response = await adminAPI.getResellerProductSettings({
@@ -232,13 +234,17 @@ const fetchRows = async (page = 1, options: ListFetchOptions = {}) => {
       pricing_mode: normalizeFilterValue(filters.pricingMode) || undefined,
       listed: normalizeFilterValue(filters.listed) || undefined,
     })
+    if (request !== listSequence) return false
     rows.value = response.data.data || []
     pagination.value = response.data.pagination || pagination.value
+    return true
   } catch (err: any) {
+    if (request !== listSequence) return false
     if (!options.preserveRows) rows.value = []
     notifyError(err?.message || t('admin.resellerProductSettings.actions.loadFailed'))
+    return false
   } finally {
-    if (!options.preserveRows) loading.value = false
+    if (request === listSequence) loading.value = false
   }
 }
 

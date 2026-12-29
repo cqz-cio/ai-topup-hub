@@ -14,6 +14,7 @@ import (
 	ordercontract "github.com/dujiao-next/internal/modules/order/contract"
 	orderdomain "github.com/dujiao-next/internal/modules/order/domain"
 	orderriskcontract "github.com/dujiao-next/internal/modules/orderrisk/contract"
+	paymentdomain "github.com/dujiao-next/internal/modules/payment/domain"
 	promotioncontract "github.com/dujiao-next/internal/modules/promotion/contract"
 	resellercontract "github.com/dujiao-next/internal/modules/reseller/contract"
 	settingsapp "github.com/dujiao-next/internal/modules/settings/application"
@@ -33,6 +34,8 @@ import (
 
 // OrderService 订单服务
 type OrderService struct {
+	rewards                 *rewardPolicy
+	mappedStock             MappedStockCounter
 	orderStore              ordercontract.Store
 	userRepo                usercontract.Store
 	productRepo             productcontract.Repository
@@ -48,13 +51,14 @@ type OrderService struct {
 	memberLevelService      OrderMemberLevelService
 	resellerPricingResolver *ResellerPricingResolver
 	resellerAccounting      resellerAccountingTransactions
+	orderIPBlocked          func(string) (bool, error)
 	riskControlSvc          orderriskcontract.Controller
 	productMappingService   upstreamStockEnsurer
 	expireMinutes           int
 }
 
 type OrderMemberLevelService interface {
-	ResolveMemberPrice(levelID, productID, skuID uint, basePrice decimal.Decimal) (decimal.Decimal, decimal.Decimal)
+	ResolveMemberPriceChecked(levelID, productID, skuID uint, basePrice decimal.Decimal) (decimal.Decimal, error)
 	ResolveUserPrice(userID, productID, skuID uint) (*money.Amount, error)
 	OnOrderPaid(userID uint, amount decimal.Decimal) error
 }
@@ -99,6 +103,7 @@ type OrderServiceOptions struct {
 	MemberLevelService      OrderMemberLevelService
 	ResellerPricingResolver *ResellerPricingResolver
 	ResellerAccounting      resellerAccountingTransactions
+	OrderIPBlocked          func(string) (bool, error)
 	RiskControlService      orderriskcontract.Controller
 	ProductMappingService   upstreamStockEnsurer
 	ExpireMinutes           int
@@ -131,6 +136,7 @@ func NewOrderService(opts OrderServiceOptions) *OrderService {
 		memberLevelService:      opts.MemberLevelService,
 		resellerPricingResolver: opts.ResellerPricingResolver,
 		resellerAccounting:      opts.ResellerAccounting,
+		orderIPBlocked:          opts.OrderIPBlocked,
 		riskControlSvc:          opts.RiskControlService,
 		productMappingService:   opts.ProductMappingService,
 		expireMinutes:           opts.ExpireMinutes,
@@ -139,6 +145,8 @@ func NewOrderService(opts OrderServiceOptions) *OrderService {
 
 // CreateOrderInput 创建订单输入
 type CreateOrderInput struct {
+	XRPayKey            string
+	CheckoutGuard       ordercontract.CheckoutGuard
 	UserID              uint
 	Tenant              resellercontract.TenantContext
 	Items               []CreateOrderItem
@@ -153,6 +161,8 @@ type CreateOrderInput struct {
 
 // CreateGuestOrderInput 游客创建订单输入
 type CreateGuestOrderInput struct {
+	XRPayKey            string
+	CheckoutGuard       ordercontract.CheckoutGuard
 	Email               string
 	OrderPassword       string
 	Locale              string
@@ -167,10 +177,11 @@ type CreateGuestOrderInput struct {
 
 // CreateOrderItem 创建订单项输入
 type CreateOrderItem struct {
-	ProductID       uint
-	SKUID           uint
-	Quantity        int
-	FulfillmentType string
+	ExpectedUnitPrice string
+	ProductID         uint
+	SKUID             uint
+	Quantity          int
+	FulfillmentType   string
 }
 
 // childOrderPlan 子订单计划数据
@@ -230,6 +241,8 @@ func (s *OrderService) CreateOrder(input CreateOrderInput) (*orderdomain.Order, 
 		return nil, ErrInvalidOrderItem
 	}
 	return s.createOrder(orderCreateParams{
+		XRPayKey:            input.XRPayKey,
+		CheckoutGuard:       input.CheckoutGuard,
 		UserID:              input.UserID,
 		Tenant:              input.Tenant,
 		Items:               input.Items,
@@ -255,6 +268,8 @@ func (s *OrderService) CreateGuestOrder(input CreateGuestOrderInput) (*orderdoma
 	}
 	locale := strings.TrimSpace(input.Locale)
 	return s.createOrder(orderCreateParams{
+		XRPayKey:            input.XRPayKey,
+		CheckoutGuard:       input.CheckoutGuard,
 		UserID:              0,
 		GuestEmail:          email,
 		GuestPassword:       password,
@@ -271,6 +286,8 @@ func (s *OrderService) CreateGuestOrder(input CreateGuestOrderInput) (*orderdoma
 }
 
 type orderCreateParams struct {
+	XRPayKey                 string
+	CheckoutGuard            ordercontract.CheckoutGuard
 	UserID                   uint
 	GuestEmail               string
 	GuestPassword            string
@@ -427,6 +444,14 @@ func (s *OrderService) previewOrder(input orderCreateParams) (*OrderPreview, err
 }
 
 func (s *OrderService) createOrder(input orderCreateParams) (*orderdomain.Order, error) {
+	order, err := s.createPlannedOrder(input)
+	if errors.Is(err, errMappedStockChanged) {
+		return s.createPlannedOrder(input)
+	}
+	return order, err
+}
+
+func (s *OrderService) createPlannedOrder(input orderCreateParams) (*orderdomain.Order, error) {
 	if s.queueClient == nil || !s.queueClient.Enabled() {
 		return nil, ErrQueueUnavailable
 	}
@@ -434,9 +459,19 @@ func (s *OrderService) createOrder(input orderCreateParams) (*orderdomain.Order,
 	if err := s.checkOrderRisk(&input, true); err != nil {
 		return nil, err
 	}
+	if prior, err := resumeXRCheckout(s.orderStore, input, false); err != nil || prior != nil {
+		return prior, err
+	}
 
 	result, err := s.buildOrderResult(input)
 	if err != nil {
+		// An identical request can reserve the last SKU while this request
+		// is checking stock. Only the exact, still-authorized checkout may win.
+		if input.XRPayKey != "" {
+			if prior, findErr := resumeXRCheckout(s.orderStore, input, false); findErr != nil || prior != nil {
+				return prior, findErr
+			}
+		}
 		return nil, err
 	}
 	var pricingCtx *resellercontract.OrderPricingContext
@@ -542,8 +577,17 @@ func (s *OrderService) createOrder(input orderCreateParams) (*orderdomain.Order,
 		order.CouponID = &result.AppliedCoupon.ID
 	}
 
+	var resumed *orderdomain.Order
 	err = s.orderStore.WithinTransaction(func(tx ordercontract.Transaction) error {
 		orderStore := tx.Orders()
+		prior, lookupErr := resumeXRCheckout(orderStore, input, true)
+		if lookupErr != nil {
+			return lookupErr
+		}
+		if prior != nil {
+			resumed = prior
+			return nil
+		}
 		productSKURepo := tx.ProductSKUs()
 		if s.riskControlSvc != nil && !input.SkipRiskControl {
 			if err := s.riskControlSvc.CheckPendingOrderAllowed(buildRiskCheckInput(input, false), input.RiskCheckResult, orderStore); err != nil {
@@ -552,6 +596,16 @@ func (s *OrderService) createOrder(input orderCreateParams) (*orderdomain.Order,
 		}
 		if err := orderStore.Create(order, nil); err != nil {
 			return err
+		}
+		if input.XRPayKey != "" {
+			if err := orderStore.(checkoutBindings).BindXRCheckout(input.XRPayKey, order.ID, expiresAt); err != nil {
+				return err
+			}
+		}
+		if input.CheckoutGuard != nil {
+			if err := input.CheckoutGuard(tx, order); err != nil {
+				return err
+			}
 		}
 
 		for idx := range result.Plans {
@@ -611,11 +665,14 @@ func (s *OrderService) createOrder(input orderCreateParams) (*orderdomain.Order,
 
 			if strings.TrimSpace(plan.Item.FulfillmentType) == constants.FulfillmentTypeAuto {
 				secretRepo := tx.CardSecrets()
-				rows, err := secretRepo.ListAvailableByProductForUpdate(plan.Item.ProductID, plan.Item.SKUID, plan.Item.Quantity)
+				rows, err := selectOrderCards(secretRepo, plan)
 				if err != nil {
 					return err
 				}
 				if len(rows) < plan.Item.Quantity {
+					if plan.Item.MappedStock {
+						return errMappedStockChanged
+					}
 					return ErrCardSecretInsufficient
 				}
 				ids := make([]uint, 0, len(rows))
@@ -627,6 +684,9 @@ func (s *OrderService) createOrder(input orderCreateParams) (*orderdomain.Order,
 					return err
 				}
 				if int(affected) != len(ids) {
+					if plan.Item.MappedStock {
+						return errMappedStockChanged
+					}
 					return ErrCardSecretInsufficient
 				}
 			}
@@ -652,6 +712,11 @@ func (s *OrderService) createOrder(input orderCreateParams) (*orderdomain.Order,
 			}
 			if lockedCoupon == nil {
 				return couponcontract.ErrNotFound
+			}
+			if coupondomain.Reserved(lockedCoupon.Code) || coupondomain.Reserved(result.AppliedCoupon.Code) {
+				if !s.validateReward(tx, input.UserID, lockedCoupon, result) {
+					return couponcontract.ErrUsageLimit
+				}
 			}
 			if lockedCoupon.UsageLimit > 0 && lockedCoupon.UsedCount >= lockedCoupon.UsageLimit {
 				return couponcontract.ErrUsageLimit
@@ -688,6 +753,9 @@ func (s *OrderService) createOrder(input orderCreateParams) (*orderdomain.Order,
 		return nil
 	})
 	if err != nil {
+		if errors.Is(err, paymentdomain.ErrXRPayAmountBusy) {
+			return nil, err
+		}
 		for _, couponErr := range []error{
 			couponcontract.ErrNotFound,
 			couponcontract.ErrUsageLimit,
@@ -708,6 +776,9 @@ func (s *OrderService) createOrder(input orderCreateParams) (*orderdomain.Order,
 				return nil, err
 			}
 		}
+		if err == errMappedStockChanged {
+			return nil, err
+		}
 		if errors.Is(err, ErrCardSecretInsufficient) {
 			return nil, ErrCardSecretInsufficient
 		}
@@ -717,6 +788,9 @@ func (s *OrderService) createOrder(input orderCreateParams) (*orderdomain.Order,
 		return nil, ErrOrderCreateFailed
 	}
 
+	if resumed != nil {
+		return resumed, nil
+	}
 	if s.queueClient != nil {
 		if err := s.queueClient.EnqueueTimeoutCancel(order.ID, time.Duration(expireMinutes)*time.Minute); err != nil {
 			logger.Errorw("order_enqueue_timeout_cancel_failed",
@@ -761,6 +835,15 @@ func (s *OrderService) checkOrderRisk(input *orderCreateParams, consumeRateLimit
 	input.RiskIP = orderriskcontract.NormalizeRiskIP(input.ClientIP)
 	input.RiskPaymentExpireMinutes = 0
 	input.RiskCheckResult = orderriskcontract.CheckResult{}
+	if !input.SkipRiskControl && !input.SkipIPRiskControl && input.ClientIP != "" && s.orderIPBlocked != nil {
+		blocked, err := s.orderIPBlocked(input.ClientIP)
+		if err != nil {
+			return err
+		}
+		if blocked {
+			return orderriskcontract.ErrIPBlacklisted
+		}
+	}
 	if s.riskControlSvc == nil || input.SkipRiskControl {
 		return nil
 	}

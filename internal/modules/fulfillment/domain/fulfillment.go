@@ -21,8 +21,19 @@ func ShouldAttachFulfillmentPayload(payload string) bool {
 	return len(strings.Split(payload, "\n")) > PayloadMaxEmailLines
 }
 
+// ManualMark is an internal operator record. Only the admin detail presenter
+// may expose it. In particular, it is never part of the buyer's delivery data.
+type ManualMark struct {
+	Remark            string `json:"remark"`
+	PreviousStatus    string `json:"previous_status"`
+	ProcurementID     uint   `json:"procurement_id,omitempty"`
+	ProcurementStatus string `json:"procurement_status,omitempty"`
+	ReleasedStock     int64  `json:"released_stock,omitempty"`
+}
+
 // Fulfillment 交付记录表
 type Fulfillment struct {
+	ManualMark       *ManualMark  `gorm:"serializer:json;type:text" json:"-"`
 	ID               uint         `gorm:"primarykey" json:"id"`                 // 主键
 	OrderID          uint         `gorm:"uniqueIndex;not null" json:"order_id"` // 订单ID
 	Type             string       `gorm:"not null" json:"type"`                 // 交付类型（auto/manual）

@@ -3,6 +3,7 @@ package userauthhttp
 import (
 	"context"
 	"errors"
+	"github.com/dujiao-next/internal/accountguard"
 
 	userdomain "github.com/dujiao-next/internal/modules/identity/user/domain"
 
@@ -95,6 +96,7 @@ func (h *UserEmailHandler) SendChangeEmailCode(c *gin.Context) {
 
 // ChangeEmailRequest 更换邮箱请求。
 type ChangeEmailRequest struct {
+	Factor   string `json:"second_factor"`
 	NewEmail string `json:"new_email" binding:"required"`
 	OldCode  string `json:"old_code"`
 	NewCode  string `json:"new_code" binding:"required"`
@@ -113,7 +115,13 @@ func (h *UserEmailHandler) ChangeEmail(c *gin.Context) {
 		return
 	}
 
+	if req.Factor != "" {
+		req.NewCode += " " + req.Factor
+	}
 	user, err := h.service.ChangeEmail(id, req.NewEmail, req.OldCode, req.NewCode)
+	if accountguard.Error(c, err) {
+		return
+	}
 	if err != nil {
 		switch {
 		case errors.Is(err, ErrInvalidEmail):

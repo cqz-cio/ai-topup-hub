@@ -2,6 +2,7 @@ package adminauthhttp
 
 import (
 	"errors"
+	"github.com/dujiao-next/internal/accountguard"
 
 	ginutil "github.com/dujiao-next/internal/platform/http/ginutil"
 
@@ -113,8 +114,15 @@ func (h *AdminLoginHandler) AdminLogin(c *gin.Context) {
 		}
 	}
 
+	if !accountguard.Admit(c, req.Username, true) {
+		return
+	}
 	loginRes, err := h.auth.Login(req.Username, req.Password)
 	if err != nil {
+		if accountguard.Error(c, err) {
+			return
+		}
+		accountguard.Failed(req.Username, true)
 		failReason := constants.AdminLoginFailInvalidCredentials
 		if !errors.Is(err, ErrInvalidCredentials) {
 			failReason = constants.AdminLoginFailInternal

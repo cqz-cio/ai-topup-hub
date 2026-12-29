@@ -36,7 +36,7 @@ func TestOrderServiceTestsAreSplitByResponsibility(t *testing.T) {
 			"TestCancelExpiredOrderExpiresPaymentsForParentAndChildren",
 		},
 		filepath.Join(applicationDirectory, "order_service_status_test.go"): {
-			"TestCalcParentStatus", "TestCalcParentStatusAllRefunded", "TestCalcParentStatusPartiallyRefunded",
+			"TestXRPayFlexCheckoutScope", "TestCalcParentStatus", "TestCalcParentStatusAllRefunded", "TestCalcParentStatusPartiallyRefunded",
 			"TestExpectedRefundStatus", "TestResolvedParentStatusPrefersOwnRefund",
 			"TestIsTransitionAllowedRefunded", "TestUpdateOrderStatusParentToPartiallyRefundedSyncsChildren",
 			"TestUpdateOrderStatusRejectsManualPaidTransition",

@@ -9,8 +9,8 @@ export async function api(path, body) {
     headers: body === undefined ? {} : {'Content-Type':'application/json','X-Pai-Request':'1'},
     body: body === undefined ? undefined : JSON.stringify(body), signal: controller.signal,
   });
-  let result; try { result = await response.json(); } catch { throw new Error('服务暂时不可用，请稍后查询原记录。'); }
-  if(!response.ok || !result.ok) { const error=new Error(result.error?.message||'请求未完成，请稍后再试。');error.code=result.error?.code;throw error; }
+  let result; try { result = await response.json(); } catch { const error = new Error('服务暂时不可用，请稍后查询原记录。'); error.status = response.status >= 400 ? response.status : 502; throw error; }
+  if(!response.ok || !result?.ok) { const error=new Error(result?.error?.message||'请求未完成，请稍后再试。');error.code=result?.error?.code;error.status=response.status;throw error; }
   return result.data;
   } finally {clearTimeout(timeout);pendingRequests.delete(controller);}
 }

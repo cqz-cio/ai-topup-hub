@@ -1,5 +1,7 @@
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
+import { cartOfferPrice } from '../utils/timedOffer'
+import { useOfferExpiry } from './useOfferExpiry'
 import { useI18n } from 'vue-i18n'
 import { useCartStore, type CartItem } from '../stores/cart'
 import { useBuyNowStore } from '../stores/buyNow'
@@ -15,7 +17,11 @@ import { getImageUrl } from '../utils/image'
 import { getAffiliateCode, getAffiliateVisitorKey } from '../utils/affiliate'
 import { saveGuestOrderAuth } from '../utils/guestOrderAuth'
 import { checkoutReturnPath, openCheckoutPayment } from '../utils/checkoutNavigation'
+import { rememberXRWait } from '../utils/xrpayConcurrency'
+import { stageXRPayReview } from '../utils/xrpayReview'
 import { rememberPaymentBlockFocus, showPaymentBlock } from './usePaymentBlock'
+import { confirmWalletPayment } from './useWalletConfirmation'
+import { payWithConfirmation } from '../utils/walletConfirmation'
 import { readPaymentBlock } from '../utils/paymentBlock'
 import ImageCaptcha from '../components/captcha/ImageCaptcha.vue'
 import TurnstileCaptcha from '../components/captcha/TurnstileCaptcha.vue'
@@ -284,7 +290,6 @@ export function useCheckout() {
   const guestEmail = ref('')
   const guestPassword = ref('')
   const GUEST_PASSWORD_MIN_LENGTH = 6
-  const guestPasswordValid = computed(() => guestPassword.value.trim().length >= GUEST_PASSWORD_MIN_LENGTH)
   const guestCaptchaPayload = ref<CaptchaPayload>({})
   const guestTurnstileToken = ref('')
   const guestImageCaptchaRef = ref<InstanceType<typeof ImageCaptcha> | null>(null)
@@ -553,10 +558,39 @@ export function useCheckout() {
   const manualFormFingerprint = computed(() => JSON.stringify(manualFormData.value))
 
   const isGuestCheckout = computed(() => !userAuthStore.isAuthenticated && checkoutMode.value === 'guest')
-  const guestEmailValid = computed(() => {
-    if (!isGuestCheckout.value) return true
-    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(guestEmail.value.trim())
+  type GuestField = 'email' | 'password'
+  const guestCredentialIssue = computed<{ field: GuestField; message: string } | null>(() => {
+    if (!isGuestCheckout.value) return null
+    const email = guestEmail.value.trim()
+    const password = guestPassword.value.trim()
+    if (!email) {
+      return { field: 'email', message: password ? t('checkout.errors.guestEmailRequired') : t('checkout.errors.missingGuest') }
+    }
+    if (!emailPattern.test(email)) return { field: 'email', message: t('error.email_invalid') }
+    if (!password) return { field: 'password', message: t('checkout.errors.guestPasswordRequired') }
+    if (password.length < GUEST_PASSWORD_MIN_LENGTH) {
+      return { field: 'password', message: t('checkout.errors.guestPasswordTooShort') }
+    }
+    return null
   })
+
+  const guestFieldIssue = computed(() => {
+    const issue = guestCredentialIssue.value
+    if (!issue) return null
+    const value = issue.field === 'email' ? guestEmail.value : guestPassword.value
+    return submitAttempted.value || value ? issue : null
+  })
+
+  const guestFieldAttrs = (field: GuestField) => {
+    const invalid = guestFieldIssue.value?.field === field
+    return {
+      id: `checkout-guest-${field}`,
+      required: true,
+      disabled: submitting.value,
+      'aria-invalid': invalid,
+      'aria-describedby': invalid ? 'checkout-guest-error checkout-guest-contact-hint' : 'checkout-guest-contact-hint',
+    }
+  }
 
   const captchaConfig = computed(() => appStore.config?.captcha || null)
   const captchaProvider = computed(() => String(captchaConfig.value?.provider || 'none'))
@@ -588,91 +622,62 @@ export function useCheckout() {
     guestTurnstileToken.value = ''
   }
 
-  const canSubmit = computed(() => {
-    if (syncingStock.value) return false
-    if (submitting.value) return false
-    if (cartItems.value.length === 0) return false
-    if (!manualFormValidation.value.valid) return false
-    if (cartItems.value.some((item) => itemStockExceeded(item))) return false
-    if (cartItems.value.some((item) => itemMinNotMet(item))) return false
-    if (walletOnlyPayment.value && expectedOnlinePayCents.value > 0) return false
-    if (!walletOnlyPayment.value && requiresOnlineChannel.value && !selectedChannelId.value) return false
-    if (requiresOnlineChannel.value && selectedChannelAmountHint.value) return false
-    if (userAuthStore.isAuthenticated) return true
-    if (checkoutMode.value !== 'guest') return false
-    if (!guestEmail.value.trim() || !guestPassword.value.trim() || !guestEmailValid.value || !guestPasswordValid.value) return false
-    if (!guestCaptchaEnabled.value) return true
-    if (captchaProvider.value === 'image') {
-      return Boolean(guestCaptchaPayload.value.captcha_id && guestCaptchaPayload.value.captcha_code)
-    }
-    if (captchaProvider.value === 'turnstile') {
-      return Boolean(guestTurnstileToken.value)
-    }
-    return false
-  })
-
-  const submitBlockedReason = computed(() => {
-    if (syncingStock.value) return t('checkout.stockSyncing')
-    if (cartItems.value.length === 0) return t('checkout.errors.emptyCart')
+  const submitBlock = computed<{ message: string; field?: GuestField } | null>(() => {
+    if (syncingStock.value) return { message: t('checkout.stockSyncing') }
+    if (cartItems.value.length === 0) return { message: t('checkout.errors.emptyCart') }
+    if (cartItems.value.some(item => item.priceUnavailable)) return { message: t('timedOffer.unavailable') }
     if (!manualFormValidation.value.valid) {
-      return manualFormValidation.value.firstError || t('checkout.errors.manualFormInvalid')
+      return { message: manualFormValidation.value.firstError || t('checkout.errors.manualFormInvalid') }
     }
     const stockBlockedItem = cartItems.value.find((item) => itemStockExceeded(item))
     if (stockBlockedItem) {
-      return itemStockHint(stockBlockedItem) || t('cart.stockOut')
+      return { message: itemStockHint(stockBlockedItem) || t('cart.stockOut') }
     }
     const minBlockedItem = cartItems.value.find((item) => itemMinNotMet(item))
     if (minBlockedItem) {
-      return t('cart.minPurchaseNotMet', { count: itemPurchaseMin(minBlockedItem) })
+      return { message: t('cart.minPurchaseNotMet', { count: itemPurchaseMin(minBlockedItem) }) }
     }
-    if (walletOnlyPayment.value && expectedOnlinePayCents.value > 0) return t('payment.walletInsufficientHint')
-    if (!walletOnlyPayment.value && requiresOnlineChannel.value && !selectedChannelId.value) return t('checkout.errors.selectPayment')
-    if (requiresOnlineChannel.value && selectedChannelAmountHint.value) return selectedChannelAmountHint.value
-    if (userAuthStore.isAuthenticated) return ''
-    if (checkoutMode.value !== 'guest') return t('checkout.errors.loginOrGuest')
-    if (!guestEmail.value.trim() || !guestPassword.value.trim()) return t('checkout.errors.missingGuest')
-    if (!guestEmailValid.value) return t('error.email_invalid')
-    if (!guestPasswordValid.value) return t('checkout.errors.guestPasswordTooShort')
+    if (walletOnlyPayment.value && expectedOnlinePayCents.value > 0) return { message: t('payment.walletInsufficientHint') }
+    if (guestCredentialIssue.value) return guestCredentialIssue.value
+    if (!walletOnlyPayment.value && requiresOnlineChannel.value && !selectedChannelId.value) return { message: t('checkout.errors.selectPayment') }
+    if (requiresOnlineChannel.value && selectedChannelAmountHint.value) return { message: selectedChannelAmountHint.value }
+    if (userAuthStore.isAuthenticated) return null
+    if (checkoutMode.value !== 'guest') return { message: t('checkout.errors.loginOrGuest') }
     if (guestCaptchaEnabled.value) {
-      if (captchaProvider.value === 'image' && (!guestCaptchaPayload.value.captcha_id || !guestCaptchaPayload.value.captcha_code)) {
-        return t('auth.common.captchaRequired')
-      }
-      if (captchaProvider.value === 'turnstile' && !guestTurnstileToken.value) {
-        return t('auth.common.captchaRequired')
-      }
+      if (captchaProvider.value === 'image' && guestCaptchaPayload.value.captcha_id && guestCaptchaPayload.value.captcha_code) return null
+      if (captchaProvider.value === 'turnstile' && guestTurnstileToken.value) return null
+      return { message: t('auth.common.captchaRequired') }
     }
-    return ''
+    return null
   })
+
+  const submitDisabled = computed(() => submitting.value || (!!submitBlock.value && !submitBlock.value.field))
 
   const previewStatusText = computed(() => couponRefreshing.value
     ? t('checkout.couponRefreshing')
     : t('checkout.previewLoading'))
 
   const checkoutAlert = computed<PageAlert | null>(() => {
-    if (error.value) {
-      return { level: 'error' as const, message: error.value }
-    }
-    if (previewError.value) {
-      return { level: 'error' as const, message: previewError.value }
-    }
-    if (!canSubmit.value && submitBlockedReason.value) {
-      return { level: 'warning' as const, message: submitBlockedReason.value }
-    }
-    return null
+    const block = submitBlock.value
+    const requestError = error.value || previewError.value
+    if (requestError && !block?.field) return { level: 'error', message: requestError }
+    return block ? { level: 'warning', message: block.message } : null
   })
 
-  const buildItemsPayload = () => cartItems.value.map(item => ({
+  const buildItemsPayload = (confirm = false) => cartItems.value.map(item => ({
+    expected_unit_price: confirm && checkoutItemPreview(item)?.unit_price != null
+      ? String(checkoutItemPreview(item).unit_price) : undefined,
     product_id: item.productId,
     sku_id: normalizeSkuId(item.skuId) || undefined,
     quantity: item.quantity,
     fulfillment_type: item.fulfillmentType || undefined,
   }))
 
-  const buildOrderPayload = () => ({
+  const buildOrderPayload = (confirm = false) => ({
     coupon_code: normalizedCouponCode.value || undefined,
     affiliate_code: getAffiliateCode() || undefined,
     affiliate_visitor_key: getAffiliateVisitorKey() || undefined,
-    items: buildItemsPayload(),
+    items: buildItemsPayload(confirm),
     manual_form_data: buildManualFormDataPayload(),
   })
 
@@ -745,7 +750,9 @@ export function useCheckout() {
       couponRefreshing.value = false
       return
     }
-    if (isGuestCheckout.value && (!guestEmail.value.trim() || !guestPassword.value.trim() || !guestEmailValid.value)) {
+    if (guestCredentialIssue.value) {
+      ++previewRequestId.value
+      previewLoading.value = false
       preview.value = null
       orderPaymentChannels.value = []
       previewError.value = ''
@@ -823,15 +830,37 @@ export function useCheckout() {
     }
   }
 
-  const handleSubmit = async () => {
+  const safetyOpen = ref(false)
+  const allowSubmission = () => {
     submitAttempted.value = true
     error.value = ''
     previewError.value = ''
-    if (!canSubmit.value) {
-      error.value = submitBlockedReason.value || t('checkout.errors.submitFailed')
-      return
+    const block = submitBlock.value
+    if (block) {
+      if (block.field) {
+        void nextTick(() => {
+          const input = document.getElementById(`checkout-guest-${block.field}`)
+          input?.focus({ preventScroll: true })
+          input?.scrollIntoView({ block: 'center' })
+        })
+      }
+      return false
     }
+    return true
+  }
 
+  let reviewedAmount: number | null = null
+  const handleSubmit = () => {
+    if (!submitting.value && !safetyOpen.value && allowSubmission()) {
+      reviewedAmount = amountToCents(previewTotal.value)
+      safetyOpen.value = true
+    }
+  }
+
+  const confirmSafety = async () => {
+    if (!safetyOpen.value || submitting.value) return
+    safetyOpen.value = false
+    if (!allowSubmission()) return
     rememberPaymentBlockFocus()
     submitting.value = true
     try {
@@ -841,8 +870,12 @@ export function useCheckout() {
         return
       }
 
+      if (!preview.value || reviewedAmount !== amountToCents(previewTotal.value)) {
+        error.value = t('timedOffer.changed')
+        return
+      }
       const payload = {
-        ...buildOrderPayload(),
+        ...buildOrderPayload(true),
         channel_id: requiresOnlineChannel.value ? (selectedChannelId.value || undefined) : undefined,
         use_balance: useBalance.value,
       }
@@ -850,14 +883,17 @@ export function useCheckout() {
 
       let responseData: any
 
-      if (blockedOrderNo.value) {
-        const response = userAuthStore.isAuthenticated
-          ? await paymentAPI.create({ order_no: blockedOrderNo.value, channel_id: payload.channel_id, use_balance: payload.use_balance })
-          : await guestOrderAPI.createPayment({ order_no: blockedOrderNo.value, channel_id: payload.channel_id, email: guestEmail.value.trim(), order_password: guestPassword.value })
+      if (userAuthStore.isAuthenticated) {
+        const payExisting = (order_no: string) => paymentAPI.create({ order_no, channel_id: payload.channel_id, use_balance: payload.use_balance })
+        const existing = blockedOrderNo.value
+        const response = await payWithConfirmation(
+          () => existing ? payExisting(existing) : userOrderAPI.createAndPay(payload),
+          confirmWalletPayment, payExisting, orderNo => { blockedOrderNo.value = orderNo },
+        )
+        responseData = { ...response.data.data, order_no: response.data.data?.order_no || existing }
+      } else if (blockedOrderNo.value) {
+        const response = await guestOrderAPI.createPayment({ order_no: blockedOrderNo.value, channel_id: payload.channel_id, email: guestEmail.value.trim(), order_password: guestPassword.value })
         responseData = { ...response.data.data, order_no: blockedOrderNo.value }
-      } else if (userAuthStore.isAuthenticated) {
-        const response = await userOrderAPI.createAndPay(payload)
-        responseData = response.data.data
       } else {
         const response = await guestOrderAPI.createAndPay({
           ...payload,
@@ -876,7 +912,7 @@ export function useCheckout() {
         throw new Error(t('checkout.errors.submitFailed'))
       }
 
-      if (readPaymentBlock(responseData)) {
+      if (responseData.payment_busy || readPaymentBlock(responseData)) {
         blockedOrderNo.value = responseData.order_no
         throw Object.assign(new Error(responseData.payment_error), { data: responseData })
       }
@@ -886,6 +922,8 @@ export function useCheckout() {
       const query = userAuthStore.isAuthenticated
         ? `order_no=${encodeURIComponent(responseData.order_no)}`
         : `guest=1&order_no=${encodeURIComponent(responseData.order_no)}`
+      rememberXRWait(responseData.order_no, !userAuthStore.isAuthenticated, responseData.xrpay_state)
+      stageXRPayReview(responseData.xrpay_review, responseData.order_no, !userAuthStore.isAuthenticated)
       await openCheckoutPayment(router, `/pay?${query}`, returnPath)
     } catch (err: any) {
       const orderNo = blockedOrderNo.value
@@ -925,8 +963,12 @@ export function useCheckout() {
       guestEmail.value, guestPassword.value, userAuthStore.user?.id,
       userAuthStore.isAuthenticated,
     ]),
-    () => { blockedOrderNo.value = '' },
+    () => { blockedOrderNo.value = ''; safetyOpen.value = false },
   )
+
+  watch([() => route.fullPath, () => userAuthStore.token, selectedChannelId, useBalance], () => {
+    safetyOpen.value = false
+  }, { flush: 'sync' })
 
   watch(walletOnlyPayment, (v) => {
     if (v) useBalance.value = true
@@ -985,6 +1027,11 @@ export function useCheckout() {
     await syncCartStockSnapshots()
     debouncedLoadPreview()
   }
+  useOfferExpiry(() => cartItems.value.map(item => item.offerUntil), () => {
+    if (submitting.value) return
+    safetyOpen.value = false
+    void refreshPricingOnFocus()
+  })
   onMounted(async () => {
     window.addEventListener('focus', refreshPricingOnFocus)
     pricingTimer = setInterval(() => { void refreshPricingOnFocus() }, 60_000)
@@ -1031,6 +1078,8 @@ export function useCheckout() {
 
   function cartItemPricingSubtotalCents(item: CartItem) {
     const qty = parseInteger(item.quantity)
+    const timed = cartOfferPrice(item, userAuthStore.isAuthenticated ? Number(userAuthStore.user?.id || 0) : 0)
+    if (qty !== null && timed !== null) return timed * qty
     const personal = userAuthStore.isAuthenticated && item.pricingUserId === Number(userAuthStore.user?.id || 0)
       ? amountToCents(item.userPriceAmount) : null
     if (qty !== null && qty > 0 && personal !== null && personal > 0) return personal * qty
@@ -1048,7 +1097,7 @@ export function useCheckout() {
       item.skuCode,
       qty,
     ))
-    const promotion = amountToCents(item.promotionPriceAmount)
+    const promotion = item.offerUntil ? null : amountToCents(item.promotionPriceAmount)
     const discounted = Math.min(base, matchedPriceCents ?? base, promotion !== null && promotion >= 0 ? promotion : base)
     const levelId = userAuthStore.isAuthenticated && item.pricingUserId === Number(userAuthStore.user?.id || 0)
       ? item.memberLevelId : 0
@@ -1219,7 +1268,8 @@ export function useCheckout() {
     checkoutMode,
     guestEmail,
     guestPassword,
-    guestEmailValid,
+    guestFieldIssue,
+    guestFieldAttrs,
     guestCaptchaEnabled,
     captchaProvider,
     guestCaptchaPayload,
@@ -1263,7 +1313,7 @@ export function useCheckout() {
     formatChannelFixedFee,
     // submit
     submitting,
-    canSubmit,
-    handleSubmit,
+    submitDisabled,
+    handleSubmit, safetyOpen, confirmSafety,
   }
 }

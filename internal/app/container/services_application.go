@@ -8,6 +8,8 @@ import (
 	adproxyapp "github.com/dujiao-next/internal/modules/adproxy/application"
 	adproxygateway "github.com/dujiao-next/internal/modules/adproxy/infrastructure/adgateway"
 	categoryapp "github.com/dujiao-next/internal/modules/catalog/category/application"
+	"github.com/dujiao-next/internal/modules/ipaccess"
+	ipaccessstore "github.com/dujiao-next/internal/modules/ipaccess/infrastructure/gormstore"
 
 	"github.com/dujiao-next/internal/logger"
 	cardsecretapp "github.com/dujiao-next/internal/modules/cardsecret/application"
@@ -25,7 +27,10 @@ import (
 	orderqueue "github.com/dujiao-next/internal/modules/order/infrastructure/queueadapter"
 	orderriskapp "github.com/dujiao-next/internal/modules/orderrisk/application"
 	orderrisklimiter "github.com/dujiao-next/internal/modules/orderrisk/infrastructure/redislimiter"
+	paymentapp "github.com/dujiao-next/internal/modules/payment/application"
+	paymentcontract "github.com/dujiao-next/internal/modules/payment/contract"
 	promotionapp "github.com/dujiao-next/internal/modules/promotion/application"
+	promotiondomain "github.com/dujiao-next/internal/modules/promotion/domain"
 	sitemapapp "github.com/dujiao-next/internal/modules/sitemap/application"
 	sitemapcontract "github.com/dujiao-next/internal/modules/sitemap/contract"
 	sitemapcache "github.com/dujiao-next/internal/modules/sitemap/infrastructure/cacheadapter"
@@ -85,8 +90,9 @@ func (c *Container) initApplicationServices() {
 		panic(err)
 	}
 	c.SitemapService = sitemapService
-	c.CartService = cartapp.NewService(c.CartRepo, c.ProductRepo, c.ProductSKURepo, c.PromotionRepo, c.SettingService)
+
 	c.WalletService = walletapp.NewService(walletapp.Options{
+		ProtectOrderSpend: true, VerificationHMACKey: c.Config.Security.VerificationHMACKey,
 		Repository: c.WalletRepo, Transactions: c.WalletRepo,
 		WithdrawPolicy: c.SettingService,
 	})
@@ -99,6 +105,8 @@ func (c *Container) initApplicationServices() {
 		c.PaymentStore,
 	)
 	c.MemberLevelService = memberlevelapp.NewService(c.MemberLevelRepo, c.MemberLevelPriceRepo, c.MemberLevelUserRepo, c.UserPriceRepo)
+	c.CartService = cartapp.NewService(c.CartRepo, c.ProductRepo, c.ProductSKURepo, c.PromotionRepo, c.SettingService).WithPricing(c.MemberLevelService)
+	c.IPAccess = ipaccess.New(ipaccessstore.New(gormdb.DB), c.Config.Server.TrustedProxies)
 	c.OrderRiskControlService = orderriskapp.NewService(orderriskapp.Options{
 		Settings:    c.SettingService,
 		RateLimiter: orderrisklimiter.New(),
@@ -120,6 +128,7 @@ func (c *Container) initApplicationServices() {
 		MemberLevelService:      c.MemberLevelService,
 		ResellerPricingResolver: c.ResellerPricingResolver,
 		ResellerAccounting:      c.ResellerAccountingLedger,
+		OrderIPBlocked:          c.IPAccess.OrderBlocked,
 		RiskControlService:      c.OrderRiskControlService,
 		ExpireMinutes:           c.Config.Order.PaymentExpireMinutes,
 	})
@@ -146,7 +155,14 @@ func (c *Container) initApplicationServices() {
 		Redeemer: giftcardredeemgormuow.New(c.GiftCardRepo, c.WalletService),
 	})
 	c.CouponAdminService = couponapp.NewAdminService(c.CouponRepo)
-	c.PromotionAdminService = promotionapp.NewAdminService(c.PromotionRepo)
+	c.PromotionRepo.LoadMerchantFees = func() ([]promotiondomain.MerchantFee, error) {
+		channels, _, err := c.PaymentChannelStore.List(paymentcontract.ChannelListFilter{ActiveOnly: true})
+		if err != nil {
+			return nil, err
+		}
+		return paymentapp.OrderMerchantFees(channels, c.SettingService.GetPaymentFeeConfig().CustomerFeeEnabled), nil
+	}
+	c.PromotionAdminService = promotionapp.NewAdminService(c.PromotionRepo).WithMarginPricing(c.ProductRepo, c.PromotionRepo.LoadMerchantFees, c.PromotionRepo.MarginRegulars)
 	c.ContentBannerService = contentapp.NewBannerService(
 		gormstore.NewBannerStore(gormdb.DB),
 		contentapp.SystemClock{},

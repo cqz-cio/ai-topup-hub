@@ -15,7 +15,7 @@ import (
 
 type Service interface {
 	List(procurementcontract.ListFilter) ([]procurementdomain.Order, int64, error)
-	StatsByStatus(procurementcontract.ListFilter) (map[string]int64, error)
+	StatsByStatus(procurementcontract.ListFilter) (procurementcontract.StatusStats, error)
 	GetByID(id uint) (*procurementdomain.Order, error)
 	FillParentOrderNo(order *procurementdomain.Order)
 	RetryManual(id uint) error
@@ -108,14 +108,7 @@ func (h *AdminHandler) GetProcurementOrderStats(c *gin.Context) {
 		return
 	}
 
-	var total int64
-	for _, v := range stats {
-		total += v
-	}
-	response.Success(c, gin.H{
-		"total":     total,
-		"by_status": stats,
-	})
+	response.Success(c, stats)
 }
 
 // GetProcurementOrder 采购单详情

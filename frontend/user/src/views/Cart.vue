@@ -41,7 +41,7 @@
                     >
                       {{ getLocalizedText(item.title) }}
                     </router-link>
-                    <p class="mt-1 text-sm text-muted-foreground">{{ t('cart.priceLabel') }}：{{ formatPrice(itemUnitPriceAmount(item), totalCurrency) }}</p>
+                    <p class="mt-1 text-sm text-muted-foreground">{{ t('cart.priceLabel') }}：{{ item.priceUnavailable ? t('timedOffer.unavailable') : formatPrice(itemUnitPriceAmount(item), totalCurrency) }}</p>
                     <p v-if="itemSkuDisplay(item)" class="mt-1 text-xs text-muted-foreground truncate">{{ t('cart.skuLabel') }}：{{ itemSkuDisplay(item) }}</p>
                     <p v-if="itemStockHint(item)" class="mt-1 text-xs text-muted-foreground">{{ itemStockHint(item) }}</p>
                     <div class="mt-2 md:mt-3 flex flex-wrap gap-2">
@@ -64,6 +64,7 @@
                   <Button
                     variant="ghost"
                     size="sm"
+                    :aria-label="t('cart.remove')"
                     @click="removeWithUndo(item)"
                     class="shrink-0 min-w-[44px] min-h-[44px] text-muted-foreground hover:text-destructive hover:bg-transparent"
                   >
@@ -126,7 +127,7 @@
             </div>
             <div class="flex items-center justify-between">
               <span>{{ t('cart.totalLabel') }}</span>
-              <span class="theme-price-sm text-foreground">{{ formatPrice(totalAmount, totalCurrency) }}</span>
+              <span class="theme-price-sm text-foreground">{{ priceUnavailable ? t('timedOffer.unavailable') : formatPrice(totalAmount, totalCurrency) }}</span>
             </div>
             <div class="rounded-lg border bg-secondary p-3 text-xs text-muted-foreground">
               {{ t('cart.disclaimer') }}
@@ -134,7 +135,8 @@
           </div>
 
           <div class="mt-6 space-y-2">
-            <Button as-child size="lg" class="w-full font-semibold">
+            <Button v-if="priceUnavailable" disabled size="lg" class="w-full font-semibold">{{ t('timedOffer.unavailable') }}</Button>
+            <Button v-else as-child size="lg" class="w-full font-semibold">
               <router-link to="/checkout">
                 {{ t('cart.checkout') }}
               </router-link>
@@ -166,7 +168,7 @@ const { t } = useI18n()
 
 const {
   getLocalizedText, formatPrice, totalCurrency,
-  cartItems, totalItems, totalAmount,
+  cartItems, totalItems, totalAmount, priceUnavailable,
   cartItemKey, cartItemImage, itemSkuDisplay, itemSubtotal, itemUnitPriceAmount, itemStockHint, quantityWarning,
   itemPurchaseMin, itemMaxQuantity,
   removeWithUndo, updateQty, handleQtyChange,

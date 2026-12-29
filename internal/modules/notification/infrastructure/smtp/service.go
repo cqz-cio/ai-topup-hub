@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/rand"
 	"crypto/tls"
-	"encoding/base64"
 	"encoding/hex"
 	"fmt"
 	"mime"
@@ -182,20 +181,11 @@ func (s *Service) SendCustomEmail(toEmail, subject, body string) error {
 	if body == "" {
 		body = "这是一封来自 Dujiao-Next 的 SMTP 测试邮件，说明当前配置可正常发送。"
 	}
-	return s.sendTextEmail(toEmail, subject, body)
+	return s.sendTextEmail(toEmail, subject, body, mailbrand.Brand{MainStore: true})
 }
 
 func (s *Service) sendTextEmail(toEmail, subject, body string, brands ...mailbrand.Brand) error {
-	if telegramidentity.IsPlaceholderEmail(toEmail) {
-		return nil
-	}
-	brand := firstMailBrand(brands)
-	from, addr, err := s.prepareSMTPEnvelope(toEmail, brand.FromName)
-	if err != nil {
-		return err
-	}
-	msg := buildEmailMessage(from, toEmail, subject, body, brand.ReplyTo)
-	return s.sendSMTPMessage(addr, toEmail, []byte(msg))
+	return s.sendEmailWithAttachment(toEmail, subject, body, "", "", brands...)
 }
 
 func (s *Service) sendEmailWithAttachment(toEmail, subject, body, attachName, attachContent string, brands ...mailbrand.Brand) error {
@@ -207,8 +197,18 @@ func (s *Service) sendEmailWithAttachment(toEmail, subject, body, attachName, at
 	if err != nil {
 		return err
 	}
-	msg := buildEmailMessageWithAttachment(from, toEmail, subject, body, attachName, attachContent, brand.ReplyTo)
-	return s.sendSMTPMessage(addr, toEmail, []byte(msg))
+	content := messageContent{plain: body, attachmentName: attachName, attachmentText: attachContent}
+	if brand.MainStore {
+		content.html, err = renderStorefrontEmail(subject, body, nil)
+		if err != nil {
+			return err
+		}
+	}
+	msg, err := composeMessage(from, toEmail, subject, brand.ReplyTo, content)
+	if err != nil {
+		return err
+	}
+	return s.sendSMTPMessage(addr, toEmail, msg)
 }
 
 // prepareSMTPEnvelope 校验配置与收件人，并返回发件地址与 SMTP 服务器地址。
@@ -256,37 +256,6 @@ func (s *Service) sendSMTPMessage(addr, toEmail string, msg []byte) (sendErr err
 	return normalizeEmailSendError(sendMailPlain(addr, s.cfg.Host, s.cfg.From, recipients, msg, s.cfg.Username, s.cfg.Password))
 }
 
-func buildEmailMessageWithAttachment(from, to, subject, body, attachName, attachContent, replyTo string) string {
-	boundary := "----=_DujiaoNextBoundary_" + fmt.Sprintf("%d", len(body)+len(attachContent))
-
-	var buf bytes.Buffer
-	writeStandardHeaders(&buf, from, to, subject, replyTo)
-	buf.WriteString(fmt.Sprintf("Content-Type: multipart/mixed; boundary=\"%s\"\r\n", boundary))
-	buf.WriteString("\r\n")
-
-	// 正文部分
-	buf.WriteString(fmt.Sprintf("--%s\r\n", boundary))
-	buf.WriteString("Content-Type: text/plain; charset=UTF-8\r\n")
-	buf.WriteString("Content-Transfer-Encoding: base64\r\n")
-	buf.WriteString("\r\n")
-	buf.WriteString(base64.StdEncoding.EncodeToString([]byte(body)))
-	buf.WriteString("\r\n")
-
-	// 附件部分
-	buf.WriteString(fmt.Sprintf("--%s\r\n", boundary))
-	buf.WriteString("Content-Type: text/plain; charset=UTF-8\r\n")
-	buf.WriteString(fmt.Sprintf("Content-Disposition: attachment; filename=\"%s\"\r\n", mime.QEncoding.Encode("UTF-8", attachName)))
-	buf.WriteString("Content-Transfer-Encoding: base64\r\n")
-	buf.WriteString("\r\n")
-	buf.WriteString(base64.StdEncoding.EncodeToString([]byte(attachContent)))
-	buf.WriteString("\r\n")
-
-	// 结束边界
-	buf.WriteString(fmt.Sprintf("--%s--\r\n", boundary))
-
-	return buf.String()
-}
-
 func (s *Service) buildVerifyCodeContent(code, purpose, locale string, brands ...mailbrand.Brand) (string, string) {
 	expireMinutes := 10
 	if s != nil && s.cfg != nil && s.cfg.VerifyCode.ExpireMinutes > 0 {
@@ -294,6 +263,9 @@ func (s *Service) buildVerifyCodeContent(code, purpose, locale string, brands ..
 	}
 	normalized := normalizeLocale(locale)
 	purposeKey := strings.ToLower(strings.TrimSpace(purpose))
+	if purposeKey == constants.VerifyPurposeReset && expireMinutes > 5 {
+		expireMinutes = 5
+	}
 	brand := firstMailBrand(brands)
 	switch normalized {
 	case i18n.LocaleTW:
@@ -759,6 +731,10 @@ func isSMTPAlreadyClosedError(err error) bool {
 func normalizeEmailSendError(err error) error {
 	if err == nil {
 		return nil
+	}
+	// A Gmail 550 5.4.5 "Daily user sending limit" is a sender quota.
+	if isSenderQuota(err) {
+		return err
 	}
 	if isEmailRecipientRejected(err) {
 		return notificationcontract.ErrEmailRecipientRejected

@@ -9,6 +9,7 @@ import (
 	couponcontract "github.com/dujiao-next/internal/modules/coupon/contract"
 	fulfillmentcontract "github.com/dujiao-next/internal/modules/fulfillment/contract"
 	orderdomain "github.com/dujiao-next/internal/modules/order/domain"
+	paymentdomain "github.com/dujiao-next/internal/modules/payment/domain"
 	resellercontract "github.com/dujiao-next/internal/modules/reseller/contract"
 	resellerdomain "github.com/dujiao-next/internal/modules/reseller/domain"
 	walletcontract "github.com/dujiao-next/internal/modules/wallet/contract"
@@ -70,6 +71,9 @@ type ResellerOrderStore interface {
 	CreateOrderSnapshot(snapshot *resellerdomain.OrderSnapshot) error
 }
 
+// CheckoutGuard 在订单事务里按最终价格检查本次所选支付渠道。
+type CheckoutGuard func(Transaction, *orderdomain.Order) error
+
 // Transaction 是已打开事务的订单工作单元。
 // 每个方法只暴露相应领域端口，保证事务原子性同时隔离 GORM。
 type Transaction interface {
@@ -85,4 +89,6 @@ type Transaction interface {
 	ResellerOrders() ResellerOrderStore
 	ResellerAccounting() resellercontract.AccountingLedgerStore
 	ExpirePendingPaymentsByOrderIDs(orderIDs []uint, expiredAt time.Time) (int64, error)
+	ClaimXRPayAmount(paymentdomain.XRPayAmountHold, time.Time) error
+	OwnsXRPayAmount(string, uint, time.Time) (bool, error)
 }

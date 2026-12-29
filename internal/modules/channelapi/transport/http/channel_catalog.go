@@ -633,18 +633,25 @@ func (h *Handler) applyUpstreamMappings(products []productdomain.Product) map[ui
 
 		for j := range p.SKUs {
 			sku := &p.SKUs[j]
+			var local int64
+			if sku.IsActive && displayType == constants.FulfillmentTypeAuto {
+				local = sku.AutoStockAvailable
+			}
 			sm, ok := smByLocal[sku.ID]
 			if !ok || !sm.UpstreamIsActive {
-				writeSKUStock(sku, displayType, 0)
+				writeSKUStock(sku, displayType, int(local))
+				totalStock += int(local)
+				hasActiveMapping = hasActiveMapping || local > 0
 				continue
 			}
 			hasActiveMapping = true
-			writeSKUStock(sku, displayType, sm.UpstreamStock)
+			available := int(domaincatalog.CombinedUpstreamStock(local, sm.UpstreamStock))
+			writeSKUStock(sku, displayType, available)
 
-			if sm.UpstreamStock < 0 {
+			if available < 0 {
 				hasUnlimited = true
 			} else {
-				totalStock += sm.UpstreamStock
+				totalStock += available
 			}
 		}
 

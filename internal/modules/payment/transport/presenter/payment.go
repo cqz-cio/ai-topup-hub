@@ -3,6 +3,7 @@ package presenter
 import (
 	"time"
 
+	"github.com/dujiao-next/internal/constants"
 	paymentdomain "github.com/dujiao-next/internal/modules/payment/domain"
 
 	"github.com/dujiao-next/internal/shared/money"
@@ -19,6 +20,7 @@ type CreatePaymentResp struct {
 	// 前端必须用这个字段而不是订单币种来展示 PayableAmount，否则会把结算币种数值
 	// 误标成订单币种（例如把 0.11 GBP 显示成 "0.11 CNY"）。
 	Currency        string       `json:"currency"`
+	FeeRate         string       `json:"fee_rate,omitempty"`
 	FeeAmount       money.Amount `json:"fee_amount"`
 	FeePolicy       string       `json:"fee_policy,omitempty"`
 	PaymentID       *uint        `json:"payment_id,omitempty"`
@@ -26,6 +28,10 @@ type CreatePaymentResp struct {
 	ProviderType    string       `json:"provider_type,omitempty"`
 	ChannelType     string       `json:"channel_type,omitempty"`
 	InteractionMode string       `json:"interaction_mode,omitempty"`
+	XRPayFlex       bool         `json:"xrpay_flex,omitempty"`
+	XRPayStep       int          `json:"xrpay_step,omitempty"`
+	XRPayRestart    int          `json:"xrpay_restart,omitempty"`
+	VerifyOnRefresh bool         `json:"verify_on_refresh,omitempty"`
 	PayURL          string       `json:"pay_url,omitempty"`
 	QRCode          string       `json:"qr_code,omitempty"`
 	WalletAddress   string       `json:"wallet_address,omitempty"`
@@ -58,10 +64,15 @@ func NewCreatePaymentResp(result *CreatePaymentResultView) CreatePaymentResp {
 		resp.ProviderType = result.Payment.ProviderType
 		resp.ChannelType = result.Payment.ChannelType
 		resp.InteractionMode = result.Payment.InteractionMode
+		resp.XRPayFlex = result.Payment.XRPayFlex
+		resp.XRPayStep = result.Payment.XRPayStep
+		resp.XRPayRestart = result.Payment.XRPayRestart
+		resp.VerifyOnRefresh = result.Payment.ProviderPayload["xrpay_alipay"] == true
 		resp.PayURL = result.Payment.PayURL
 		resp.QRCode = result.Payment.QRCode
 		resp.PayableAmount = result.Payment.Amount
 		resp.Currency = result.Payment.Currency
+		resp.FeeRate = xrpayCustomerRate(result.Payment)
 		resp.FeeAmount = result.Payment.FeeAmount
 		resp.FeePolicy = result.Payment.FeePolicy
 		resp.ExpiresAt = result.Payment.ExpiredAt
@@ -90,6 +101,10 @@ type LatestPaymentResp struct {
 	ProviderType    string       `json:"provider_type"`
 	ChannelType     string       `json:"channel_type"`
 	InteractionMode string       `json:"interaction_mode"`
+	XRPayFlex       bool         `json:"xrpay_flex,omitempty"`
+	XRPayStep       int          `json:"xrpay_step,omitempty"`
+	XRPayRestart    int          `json:"xrpay_restart,omitempty"`
+	VerifyOnRefresh bool         `json:"verify_on_refresh,omitempty"`
 	PayURL          string       `json:"pay_url"`
 	QRCode          string       `json:"qr_code"`
 	WalletAddress   string       `json:"wallet_address,omitempty"`
@@ -100,6 +115,7 @@ type LatestPaymentResp struct {
 	PayableAmount   money.Amount `json:"payable_amount"`
 	// Currency 是 PayableAmount 的实际币种，见 CreatePaymentResp.Currency 注释。
 	Currency  string       `json:"currency"`
+	FeeRate   string       `json:"fee_rate,omitempty"`
 	FeeAmount money.Amount `json:"fee_amount"`
 	FeePolicy string       `json:"fee_policy,omitempty"`
 }
@@ -115,6 +131,10 @@ func NewLatestPaymentResp(payment *paymentdomain.Payment, orderNo string) Latest
 		ProviderType:    payment.ProviderType,
 		ChannelType:     payment.ChannelType,
 		InteractionMode: payment.InteractionMode,
+		XRPayFlex:       payment.XRPayFlex,
+		XRPayStep:       payment.XRPayStep,
+		XRPayRestart:    payment.XRPayRestart,
+		VerifyOnRefresh: payment.ProviderPayload["xrpay_alipay"] == true,
 		PayURL:          payment.PayURL,
 		QRCode:          payment.QRCode,
 		WalletAddress:   info.Address,
@@ -124,9 +144,18 @@ func NewLatestPaymentResp(payment *paymentdomain.Payment, orderNo string) Latest
 		ExpiresAt:       payment.ExpiredAt,
 		PayableAmount:   payment.Amount,
 		Currency:        payment.Currency,
+		FeeRate:         xrpayCustomerRate(payment),
 		FeeAmount:       payment.FeeAmount,
 		FeePolicy:       payment.FeePolicy,
 	}
-	// 排除：OrderID、FeeRate、FixedFee、Currency、Status、
+	// 排除：OrderID、FixedFee、Status、
 	// ProviderRef、GatewayOrderNo、ProviderPayload、CreatedAt、UpdatedAt、PaidAt、CallbackAt
+}
+
+// Show the original customer rate on a resumed QR even if the channel has changed.
+func xrpayCustomerRate(p *paymentdomain.Payment) string {
+	if p.FeePolicy == constants.PaymentFeePolicyCustomerSurcharge && p.ProviderPayload["xrpay_alipay"] == true {
+		return p.FeeRate.Decimal.StringFixed(2)
+	}
+	return ""
 }

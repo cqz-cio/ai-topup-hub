@@ -37,7 +37,8 @@ type ChannelStore interface {
 
 // AlipayOrderPricing holds just the payer fields read under the order lock.
 type AlipayOrderPricing struct {
-	XPricing bool
+	XPricing        bool
+	AlipayFeeRateBP *int
 }
 
 // Transaction 复用订单工作单元的全部领域端口，并追加支付聚合。

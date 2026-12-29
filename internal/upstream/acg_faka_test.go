@@ -41,6 +41,7 @@ func TestACGFakaSignatureMatchesPHPDecodedSortedForm(t *testing.T) {
 type acgFixture struct {
 	balance, price, stock string
 	currency              string
+	currencyPage          string
 	config, widget        any
 	delivery              int
 	tradeCount            int
@@ -58,6 +59,18 @@ type acgFixture struct {
 func testACGFakaAdapter(t *testing.T, fixture *acgFixture) *ACGFakaAdapter {
 	t.Helper()
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/" {
+			if fixture.currencyPage != "" {
+				fmt.Fprint(w, fixture.currencyPage)
+				return
+			}
+			currency, rate := "CNY", "1"
+			if fixture.currency == "USD" {
+				currency, rate = "USD", "6.7"
+			}
+			fmt.Fprintf(w, `<script>setVar("CURRENCY",{"code":%q,"rate":%q,"decimals":2});</script>`, currency, rate)
+			return
+		}
 		if err := r.ParseForm(); err != nil {
 			t.Error(err)
 			return
@@ -136,6 +149,7 @@ func testACGFakaAdapter(t *testing.T, fixture *acgFixture) *ACGFakaAdapter {
 		t.Fatal(err)
 	}
 	adapter.client.Transport = server.Client().Transport
+	adapter.usesEllaixCurrency = true
 	adapter.amountLimiter = rate.NewLimiter(rate.Inf, 1)
 	return adapter
 }
@@ -185,14 +199,45 @@ func TestACGFakaUsesSupplierBalanceQuoteRegardlessOfCurrency(t *testing.T) {
 	}
 	adapter := testACGFakaAdapter(t, fixture)
 	product, err := adapter.GetProduct(context.Background(), 4)
-	if err != nil || product.PriceAmount != "15.92" || product.SKUs[0].StockQuantity != 8 {
+	if err != nil || product.PriceAmount != "15.92" || product.Currency != "USD" || product.SupplierCNYRate.String() != "6.7" || product.SKUs[0].StockQuantity != 8 {
 		t.Fatalf("non-CNY balance quote was not readable: product=%#v err=%v", product, err)
 	}
 	result, err := adapter.CreateOrder(context.Background(), CreateUpstreamOrderReq{
 		SKUID: 4, Quantity: 1, DownstreamOrderNo: "DJ-USD-1", MaxAmount: "15.92", Currency: "CNY",
 	})
-	if err != nil || result == nil || !result.OK || result.Fulfillment == nil || result.Fulfillment.Payload != "USD-BALANCE-CARD" || fixture.tradeCount != 1 {
+	if err != nil || result == nil || !result.OK || result.Currency != "USD" || result.CNYRate != "6.7" || result.Fulfillment == nil || result.Fulfillment.Payload != "USD-BALANCE-CARD" || fixture.tradeCount != 1 {
 		t.Fatalf("non-CNY balance purchase failed: result=%#v err=%v trades=%d", result, err, fixture.tradeCount)
+	}
+	changed, err := adapter.CreateOrder(context.Background(), CreateUpstreamOrderReq{SKUID: 4, Quantity: 1, DownstreamOrderNo: "MISMATCH", Currency: "CNY", MaxAmount: "108.00", MaxAmountCurrency: "CNY"})
+	if err != nil || changed.OK || fixture.tradeCount != 1 {
+		t.Fatal("accepted a purchase limit in another currency")
+	}
+}
+
+func TestACGFakaRejectsMissingOrConflictingConversionBeforeTrade(t *testing.T) {
+	t.Setenv("UPSTREAM_PURCHASE_ENABLED", "true")
+	for _, page := range []string{
+		"<html>unavailable</html>",
+		`setVar("CURRENCY",{"code":"USD","rate":"0"});`,
+		`setVar("CURRENCY",{"code":"CNY","rate":"1"});`,
+		`setVar("CURRENCY",{"code":"USD","rate":"6.70"});setVar("CURRENCY",{"code":"USD","rate":"6.80"});`,
+	} {
+		fixture := &acgFixture{currency: "USD", currencyPage: page, price: "15.92", balance: "100", stock: "8", config: []any{}, widget: []any{}}
+		adapter := testACGFakaAdapter(t, fixture)
+		result, err := adapter.CreateOrder(context.Background(), CreateUpstreamOrderReq{SKUID: 4, Quantity: 1, DownstreamOrderNo: "RATE-TEST", Currency: "CNY", MaxAmount: "15.92", MaxAmountCurrency: "USD"})
+		if (err == nil && (result == nil || result.OK)) || fixture.tradeCount != 0 {
+			t.Fatalf("submitted with unusable rate: result=%+v err=%v trades=%d", result, err, fixture.tradeCount)
+		}
+	}
+}
+
+func TestOtherACGFakaConnectionKeepsItsExistingCurrency(t *testing.T) {
+	fixture := &acgFixture{currencyPage: "no ELLAIXSHOP setting", price: "33.00", balance: "100", stock: "8", config: []any{}, widget: []any{}}
+	adapter := testACGFakaAdapter(t, fixture)
+	adapter.usesEllaixCurrency = false
+	product, err := adapter.GetProduct(context.Background(), 4)
+	if err != nil || product.Currency != "CNY" || !product.SupplierCNYRate.IsZero() {
+		t.Fatalf("unexpected conversion on another connection: product=%+v err=%v", product, err)
 	}
 }
 
@@ -318,7 +363,7 @@ func TestACGFakaReconciliationUsesOriginalPaidAmount(t *testing.T) {
 			fixture := &acgFixture{price: "999", stateResponse: map[string]any{"code": 200, "data": map[string]any{"trade_no": reference, "amount": amount, "status": 1}}}
 			adapter := testACGFakaAdapter(t, fixture)
 			detail, err := adapter.GetOrderWithAmountByReference(context.Background(), reference)
-			if err != nil || detail.OrderNo != reference || detail.Amount == "" || detail.Currency != "CNY" || detail.Status != "delivered" || fixture.stateCount != 1 || fixture.tradeCount != 0 {
+			if err != nil || detail.OrderNo != reference || detail.Amount == "" || detail.Currency != "" || !detail.AmountInOriginalCurrency || detail.Status != "delivered" || fixture.stateCount != 1 || fixture.tradeCount != 0 {
 				t.Fatalf("unexpected reconciliation: detail=%+v error=%v state=%d trades=%d", detail, err, fixture.stateCount, fixture.tradeCount)
 			}
 			if amount == 107.5 && detail.Amount != "107.50" {
@@ -328,13 +373,13 @@ func TestACGFakaReconciliationUsesOriginalPaidAmount(t *testing.T) {
 	}
 }
 
-func TestACGFakaReconciliationIgnoresSupplierCurrencyLabel(t *testing.T) {
+func TestACGFakaReconciliationUsesExplicitReceiptCurrency(t *testing.T) {
 	fixture := &acgFixture{stateResponse: map[string]any{"code": 200, "data": map[string]any{
 		"trade_no": "00123", "amount": "15.92", "status": 1, "currency": "USD", "currency_code": "USD",
 	}}}
 	adapter := testACGFakaAdapter(t, fixture)
 	detail, err := adapter.GetOrderWithAmountByReference(context.Background(), "00123")
-	if err != nil || detail == nil || detail.Amount != "15.92" || detail.Status != "delivered" {
+	if err != nil || detail == nil || detail.Amount != "15.92" || detail.Currency != "USD" || detail.Status != "delivered" {
 		t.Fatalf("supplier currency label blocked reconciliation: detail=%+v err=%v", detail, err)
 	}
 }
@@ -431,7 +476,7 @@ func (f *acgReconciliationFlow) GetWithAmount(ctx context.Context, _ uint, ref s
 	if err != nil {
 		return nil, err
 	}
-	return &reconciliationcontract.UpstreamOrder{Status: detail.Status, Amount: detail.Amount, Currency: detail.Currency}, nil
+	return &reconciliationcontract.UpstreamOrder{Status: detail.Status, Amount: detail.Amount, Currency: detail.Currency, AmountInOriginalCurrency: detail.AmountInOriginalCurrency}, nil
 }
 
 func TestACGFakaFinancialReconciliationPersistsVerifiedResults(t *testing.T) {

@@ -61,6 +61,13 @@ func (h *AdminHandler) Update(c *gin.Context) {
 		ginutil.RespondBindError(c, err)
 		return
 	}
+	if strings.TrimSpace(req.Key) == constants.SettingKeyOrderRiskControlConfig {
+		common, _ := req.Value["common"].(map[string]any)
+		if req.Value["ip_blacklist"] != nil || common["ip_blacklist"] != nil {
+			response.Error(c, response.CodeBadRequest, "IP 黑名单已迁至全站 IP 封禁，请刷新后台后操作")
+			return
+		}
+	}
 	if strings.TrimSpace(req.Key) == constants.SettingKeyGoogleAuthConfig {
 		ginutil.RespondErrorWithMsg(
 			c,

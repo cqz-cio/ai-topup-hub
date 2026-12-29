@@ -54,7 +54,7 @@ func TestResolverUsesRequestTenantWithoutReadingMainBrand(t *testing.T) {
 	if main.calls != 0 {
 		t.Fatalf("reseller resolution must not read main brand, calls=%d", main.calls)
 	}
-	if got.SiteName != "White Label Store" || got.SiteURL != "https://shop.example.test" {
+	if got.MainStore || got.SiteName != "White Label Store" || got.SiteURL != "https://shop.example.test" {
 		t.Fatalf("unexpected reseller brand: %+v", got)
 	}
 	if got.FromName != "White Label Store" || got.ReplyTo != "support@shop.example.test" {
@@ -80,7 +80,7 @@ func TestResolverReturnsSafeResellerFallbackWhenConfigMissing(t *testing.T) {
 	if main.calls != 0 {
 		t.Fatalf("fallback must not read main brand, calls=%d", main.calls)
 	}
-	if got.SiteName != "fallback.example.test" || got.SiteURL != "https://fallback.example.test" || got.FromName != "fallback.example.test" {
+	if got.MainStore || got.SiteName != "fallback.example.test" || got.SiteURL != "https://fallback.example.test" || got.FromName != "fallback.example.test" {
 		t.Fatalf("unexpected safe fallback: %+v", got)
 	}
 }

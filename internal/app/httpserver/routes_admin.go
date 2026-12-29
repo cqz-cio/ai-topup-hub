@@ -1,6 +1,9 @@
 package httpserver
 
 import (
+	"os"
+
+	"github.com/dujiao-next/internal/accountguard"
 	"github.com/dujiao-next/internal/app/container"
 	"github.com/dujiao-next/internal/app/httpserver/middleware"
 	affiliatebootstrap "github.com/dujiao-next/internal/bootstrap/affiliate"
@@ -25,6 +28,7 @@ import (
 	adminauthtransport "github.com/dujiao-next/internal/modules/identity/adminauth/transport/http"
 	adminauthztransport "github.com/dujiao-next/internal/modules/identity/adminauthorization/transport/http"
 	adminusertransport "github.com/dujiao-next/internal/modules/identity/user/transport/http/admin"
+	ipaccesshttp "github.com/dujiao-next/internal/modules/ipaccess/transport/http"
 	memberleveltransport "github.com/dujiao-next/internal/modules/memberlevel/transport/http"
 	notificationtransport "github.com/dujiao-next/internal/modules/notification/transport/http"
 	ordertransport "github.com/dujiao-next/internal/modules/order/transport/http"
@@ -90,6 +94,8 @@ func registerAdminRoutes(
 
 	adminAdmission := middleware.RateLimitRule{Prefix: adminLoginRule.Prefix + ":admission", WindowSeconds: 60, MaxRequests: 30, BlockSeconds: 60}
 	adminAuth := admin.Group("", middleware.ConcurrencyLimit(8), middleware.RateLimitMiddleware(redisClient, adminAdmission, middleware.KeyByIP), middleware.BodyLimit(64<<10))
+	adminAuth.GET("/login-check", accountguard.CheckPage(true))
+	adminAuth.POST("/login-check", accountguard.CheckPage(true))
 	adminAccountRule := adminLoginRule
 	adminAccountRule.Prefix += ":account"
 	adminPassword := adminAuth.Group("", middleware.RateLimitMiddleware(redisClient, adminAccountRule, middleware.KeyByJSONField("username")))
@@ -103,6 +109,9 @@ func registerAdminRoutes(
 	authorized := admin.Use(middleware.JWTAuthMiddleware(cfg.JWT.SecretKey, c.AdminStore), middleware.AdminRBACMiddleware(c.AuthzService))
 	// 支付/财务相关受保护子组：未确认合规声明时拦截
 	// 注：admin.Use(...) 已 mutate admin 自身，新 Group 继承 JWT + RBAC 中间件
+	if c.IPAccess != nil {
+		ipaccesshttp.RegisterAdmin(admin, c.IPAccess, os.Getenv("IP_ACCESS_RECEIPT_PATH"))
+	}
 	paymentProtected := admin.Group("", middleware.PaymentComplianceRequired(c.ComplianceService))
 	if c.BSCUSDTService != nil {
 		chainhttp.RegisterBSCUSDTRoutes(paymentProtected, c.BSCUSDTService)

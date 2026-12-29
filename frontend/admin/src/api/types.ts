@@ -96,6 +96,7 @@ export interface AdminProduct {
   created_at: string
   updated_at: string
   category?: AdminCategory
+  margin_costs?: Record<number, string>
   skus?: AdminProductSKU[]
 }
 
@@ -134,6 +135,7 @@ export interface AdminOrderItem {
   original_unit_price: number
   unit_price: number
   cost_price: number
+  cost_total?: number | string | null
   original_total_price: number
   total_price: number
   fulfillment_type: string
@@ -160,6 +162,26 @@ export interface AdminFulfillment {
   payload?: string
   payload_line_count?: number
   delivery_data?: Record<string, unknown>
+  delivered_by?: number
+  delivered_at?: string
+}
+
+export interface ManualDeliveryMark {
+  remark: string
+  previous_status: string
+  procurement_id?: number
+  procurement_status?: string
+  released_stock?: number
+}
+
+export interface MarkDeliveredRequest {
+  parent_id?: number
+  order_no: string
+  expected_status: string
+  payload: string
+  remark: string
+  confirmed: boolean
+  stock_unused: boolean
 }
 
 export interface AdminOrder {
@@ -193,6 +215,7 @@ export interface AdminOrder {
   updated_at: string
   items?: AdminOrderItem[]
   fulfillment?: AdminFulfillment
+  manual_deliveries?: Record<number, ManualDeliveryMark>
   children?: AdminOrder[]
   payments?: AdminPayment[]
   user_display_name?: string
@@ -226,6 +249,7 @@ export interface AdminCardSecretBatch {
 }
 
 export interface AdminCardSecret {
+  source_site?: string
   id: number
   product_id: number
   sku_id: number
@@ -473,6 +497,7 @@ export interface AdminPayment {
   fee_amount: number
   fee_policy?: 'none' | 'merchant_absorbed' | 'customer_surcharge' | 'legacy_customer_surcharge'
   exception_code?: string
+  xrpay_issue?: string
   superseded_at?: string
   superseded_by_payment_id?: number
   currency: string
@@ -602,6 +627,9 @@ export interface AdminProductMapping {
 
 // --- ProcurementOrder ---
 export interface AdminProcurementOrder {
+  cost_cny?: string | null
+  cny_rate?: string
+  cost_basis?: string
   id: number
   connection_id: number
   local_order_id: number

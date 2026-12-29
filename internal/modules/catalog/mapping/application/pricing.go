@@ -1,6 +1,24 @@
 package application
 
-import "github.com/shopspring/decimal"
+import (
+	"github.com/dujiao-next/internal/shared/money"
+	"github.com/dujiao-next/internal/upstream"
+	"github.com/shopspring/decimal"
+)
+
+func productRate(product *upstream.UpstreamProduct, configured decimal.Decimal) decimal.Decimal {
+	if product.SupplierCNYRate.IsPositive() {
+		return product.SupplierCNYRate
+	}
+	return configured
+}
+
+func supplierBid(product *upstream.UpstreamProduct, unit decimal.Decimal) money.SupplierCost {
+	if !product.SupplierCNYRate.IsPositive() {
+		return money.SupplierCost{}
+	}
+	return money.SupplierCost{SupplierCurrency: product.Currency, SupplierCNYRate: product.SupplierCNYRate, SupplierUnitCost: money.FromDecimal(unit)}
+}
 
 var (
 	hundred    = decimal.NewFromInt(100)

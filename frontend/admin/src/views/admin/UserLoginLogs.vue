@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import IPBanLink from './components/IPBanLink.vue'
 import { onMounted, reactive, ref } from 'vue'
 import { useDebounceFn } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
@@ -50,7 +51,9 @@ const failReasonOptions = [
   'internal_error',
 ]
 
+let listSequence = 0
 const fetchLogs = async (page = 1, options: ListFetchOptions = {}) => {
+  const request = ++listSequence
   if (!options.preserveRows) loading.value = true
   try {
     const response = await adminAPI.getUserLoginLogs({
@@ -64,12 +67,16 @@ const fetchLogs = async (page = 1, options: ListFetchOptions = {}) => {
       created_from: toRFC3339(filters.createdFrom),
       created_to: toRFC3339(filters.createdTo),
     })
+    if (request !== listSequence) return false
     logs.value = response.data.data || []
     pagination.value = response.data.pagination || pagination.value
+    return true
   } catch {
+    if (request !== listSequence) return false
     if (!options.preserveRows) logs.value = []
+    return false
   } finally {
-    if (!options.preserveRows) loading.value = false
+    if (request === listSequence) loading.value = false
   }
 }
 
@@ -236,7 +243,7 @@ onMounted(() => {
               </span>
             </TableCell>
             <TableCell class="min-w-[100px] px-6 py-4 text-xs text-muted-foreground">{{ failReasonLabel(item.fail_reason) }}</TableCell>
-            <TableCell class="min-w-[100px] px-6 py-4 font-mono text-xs text-foreground break-all">{{ item.client_ip || '-' }}</TableCell>
+            <TableCell class="min-w-[100px] px-6 py-4 font-mono text-xs text-foreground break-all">{{ item.client_ip || '-' }}<IPBanLink :address="item.client_ip" /></TableCell>
             <TableCell class="min-w-[100px] px-6 py-4 text-xs text-muted-foreground break-words">{{ item.login_source || '-' }}</TableCell>
             <TableCell class="min-w-[100px] px-6 py-4 text-xs text-muted-foreground">{{ formatDate(item.created_at) }}</TableCell>
           </TableRow>

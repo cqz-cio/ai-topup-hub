@@ -95,10 +95,13 @@ func (s *Service) requeuePoll(procOrder *procurementdomain.Order) error {
 
 	// 递增轮询计数
 	now := time.Now()
-	_ = s.procRepo.UpdateStatus(procOrder.ID, procOrder.Status, map[string]interface{}{
+	changed, err := s.procRepo.UpdateStatusIfCurrent(procOrder.ID, procOrder.Status, procOrder.Status, map[string]interface{}{
 		"retry_count": procOrder.RetryCount + 1,
 		"updated_at":  now,
 	})
+	if err != nil || !changed {
+		return err
+	}
 
 	return s.queue.EnqueuePoll(procOrder.ID, delay)
 }
@@ -213,6 +216,10 @@ func getReferencedUpstreamOrder(ctx context.Context, connection procurementcontr
 	if order.UpstreamPayload != "" {
 		return &procurementcontract.UpstreamOrder{Status: "delivered", Fulfillment: &procurementcontract.Fulfillment{Type: "auto", Status: "delivered", Payload: order.UpstreamPayload}}, nil
 	}
+	return readSupplierOrder(ctx, connection, order)
+}
+
+func readSupplierOrder(ctx context.Context, connection procurementcontract.UpstreamConnection, order *procurementdomain.Order) (*procurementcontract.UpstreamOrder, error) {
 	if referenced, ok := connection.(procurementcontract.ReferencedOrderConnection); ok {
 		return referenced.GetOrderByReference(ctx, order.UpstreamOrderID, order.UpstreamOrderNo)
 	}

@@ -1,6 +1,8 @@
 package container
 
 import (
+	"os"
+
 	catalogmappingbootstrap "github.com/dujiao-next/internal/bootstrap/catalogmapping"
 	telegrambroadcast "github.com/dujiao-next/internal/bootstrap/telegrambroadcast"
 	"github.com/dujiao-next/internal/config"
@@ -117,6 +119,8 @@ func (c *Container) initIntegrationServices() {
 		AffiliateService:        c.AffiliateService,
 		NotificationService:     c.NotificationService,
 		PaymentProviderRegistry: c.PaymentProviderRegistry,
+		XRPayReviewKey:          []byte(c.Config.App.SecretKey),
+		XRPayConcurrency:        os.Getenv("CARDNET_XRPAY_CONCURRENCY") == "1",
 		ResellerAccounting:      c.ResellerAccountingLedger,
 	})
 	orderFloor, paidAfter, err := config.UpstreamPurchaseWindow()
@@ -137,6 +141,11 @@ func (c *Container) initIntegrationServices() {
 	if err != nil {
 		logger.Errorw("invalid_paiplus_management_config", "error", err)
 		panic(err)
+	}
+	if issuer, ok := redemptionDelivery.(*procurementredemption.Client); ok {
+		c.OrderService.SetMappedStock(c.CardSecretRepo)
+		c.FulfillmentService.SetMappedStock(c.CardSecretRepo, issuer)
+		c.CardSecretService.ConfigureMappedStock(c.CardSecretRepo, c.CardManagement, issuer)
 	}
 	c.ProcurementOrderService = procurementapp.NewService(procurementapp.Options{
 		DeliveryRewriter:   redemptionDelivery,

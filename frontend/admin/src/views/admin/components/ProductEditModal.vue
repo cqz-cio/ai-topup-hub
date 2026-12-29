@@ -1,10 +1,9 @@
 <script setup lang="ts">
+import { useAdminAuthStore } from '@/stores/auth'
 import { computed, ref, reactive, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
 import type { AdminProduct, AdminCategory, AdminProductSKU, AdminPaymentChannel, LocalizedText } from '@/api/types'
-import SeoShareImage from '@/components/admin/SeoShareImage.vue'
-import ProductContentCheck from '@/components/admin/ProductContentCheck.vue'
 import MediaPicker from '@/components/admin/MediaPicker.vue'
 import RichEditor from '@/components/RichEditor.vue'
 // image utils removed - MediaPicker handles image display
@@ -140,28 +139,11 @@ const createSKUFormItem = (raw?: Partial<AdminProductSKU>): SKUFormItem => ({
   sort_order: Number(raw?.sort_order || 0),
 })
 
-const generatingSlug = ref(false)
-const generateSlug = async () => {
-  const title = form.title['zh-CN'] || form.title[currentLang.value] || form.title['en-US']
-  if (!title?.trim()) { notifyError('请先填写商品或分类名称'); return }
-  generatingSlug.value = true
-  try {
-    const response = await adminAPI.getProducts({ suggest_slug: title, ...(form.id ? { exclude_id: form.id } : {}) })
-    form.slug = response.data.data.slug
-  } catch (err) { notifyError((err as Error)?.message || '生成失败') }
-  finally { generatingSlug.value = false }
-}
-const updateShareImage = (value: string) => {
-  form.seo_meta.og_image = value
-  form.seo_meta.og_image_width = value ? 1200 : 0
-  form.seo_meta.og_image_height = value ? 630 : 0
-}
-
 const form = reactive({
   id: 0,
   title: { 'zh-CN': '', 'zh-TW': '', 'en-US': '' } as LocalizedText,
   slug: '',
-  seo_meta: { keywords: { 'zh-CN': '', 'zh-TW': '', 'en-US': '' }, description: { 'zh-CN': '', 'zh-TW': '', 'en-US': '' } } as { keywords: LocalizedText; description: LocalizedText; title?: LocalizedText; og_image?: string; og_image_width?: number; og_image_height?: number; [key: string]: unknown },
+  seo_meta: { keywords: { 'zh-CN': '', 'zh-TW': '', 'en-US': '' }, description: { 'zh-CN': '', 'zh-TW': '', 'en-US': '' } } as { keywords: LocalizedText; description: LocalizedText; [key: string]: LocalizedText },
   description: { 'zh-CN': '', 'zh-TW': '', 'en-US': '' } as LocalizedText,
   content: { 'zh-CN': '', 'zh-TW': '', 'en-US': '' } as LocalizedText,
   instructions: { 'zh-CN': '', 'zh-TW': '', 'en-US': '' } as LocalizedText,
@@ -222,20 +204,19 @@ const getCurrentLangName = () => {
 
 const emptyI18nString = () => ({ 'zh-CN': '', 'zh-TW': '', 'en-US': '' })
 
-const normalizeSeoMeta = (raw: Record<string, unknown> | null | undefined) => {
+const normalizeSeoMeta = (raw: AdminProduct['seo_meta'] | null | undefined) => {
   if (!raw) return { keywords: emptyI18nString(), description: emptyI18nString() }
-  const normalize = (val: unknown) => {
+  const normalize = (val: string | LocalizedText | null | undefined) => {
     if (!val) return emptyI18nString()
     if (typeof val === 'string') {
       return { 'zh-CN': val, 'zh-TW': '', 'en-US': '' }
     }
     if (typeof val === 'object') {
-      return { 'zh-CN': (val as LocalizedText)['zh-CN'] || '', 'zh-TW': (val as LocalizedText)['zh-TW'] || '', 'en-US': (val as LocalizedText)['en-US'] || '' }
+      return { 'zh-CN': val['zh-CN'] || '', 'zh-TW': val['zh-TW'] || '', 'en-US': val['en-US'] || '' }
     }
     return emptyI18nString()
   }
   return {
-    ...raw,
     keywords: normalize(raw.keywords),
     description: normalize(raw.description),
   }
@@ -576,11 +557,20 @@ const populateForm = (product: AdminProduct) => {
   })
 }
 
+const auth = useAdminAuthStore()
+let detailVersion = 0
+const productLoading = ref(false)
+const savedProduct = ref<AdminProduct>()
 const closeModal = () => {
+  ++detailVersion
   emit('update:modelValue', false)
 }
 
 const handleSubmit = async () => {
+  if (!auth.hasPermission(isEditing.value ? 'PUT:/admin/products/:id' : 'POST:/admin/products')) return
+  const version = detailVersion
+  if (!props.modelValue || productLoading.value || submitting.value) return
+  if (isEditing.value ? !form.id || form.id !== props.productId : !!props.productId) return
   submitting.value = true
   try {
     const normalizedCategoryID = Number(form.category_id)
@@ -652,7 +642,7 @@ const handleSubmit = async () => {
     } else {
       await adminAPI.createProduct(payload as unknown as Partial<AdminProduct>)
     }
-    closeModal()
+    if (version === detailVersion) closeModal()
     emit('success')
   } catch (err: any) {
     if (isNotifiedError(err)) return
@@ -673,60 +663,37 @@ const removeTag = (index: number) => {
   form.tags.splice(index, 1)
 }
 
-// Watch productId to determine create vs edit mode and fetch product details
 watch(
-  () => props.productId,
-  async (newId) => {
-    if (!props.modelValue) return
+  [() => props.modelValue, () => props.productId],
+  async ([open, id]) => {
+    const version = ++detailVersion
+    savedProduct.value = undefined
+    productLoading.value = false
+    if (!open) return
     currentLang.value = 'zh-CN'
-    if (newId != null && newId > 0) {
-      // Edit mode
-      isEditing.value = true
-      try {
-        const res = await adminAPI.getProduct(newId)
-        const product = res.data.data
-        editingIsMapped.value = Boolean(product.is_mapped)
-        populateForm(product)
-      } catch (err: any) {
-        if (isNotifiedError(err)) return
-        notifyError(t('admin.products.errors.operationFailed', { message: err?.message || '' }))
-        closeModal()
-      }
-    } else {
-      // Create mode
-      isEditing.value = false
-      editingIsMapped.value = false
-      resetForm()
+    if (!paymentChannels.value.length) void loadPaymentChannels()
+    isEditing.value = !!id && id > 0
+    editingIsMapped.value = false
+    resetForm()
+    if (!id || id <= 0) return
+    productLoading.value = true
+    try {
+      const res = await adminAPI.getProduct(id)
+      if (version !== detailVersion || !props.modelValue || props.productId !== id) return
+      const product = res.data.data
+      if (product?.id !== id) throw new Error()
+      savedProduct.value = product
+      editingIsMapped.value = Boolean(product.is_mapped)
+      populateForm(product)
+    } catch (err: any) {
+      if (version !== detailVersion) return
+      if (!isNotifiedError(err)) notifyError(t('admin.products.errors.operationFailed', { message: err?.message || '' }))
+      closeModal()
+    } finally {
+      if (version === detailVersion) productLoading.value = false
     }
-  }
-)
-
-// Also handle when modal opens
-watch(
-  () => props.modelValue,
-  (newVal) => {
-    if (!newVal) return
-    currentLang.value = 'zh-CN'
-    if (paymentChannels.value.length === 0) {
-      loadPaymentChannels()
-    }
-    if (props.productId != null && props.productId > 0) {
-      isEditing.value = true
-      adminAPI.getProduct(props.productId).then((res) => {
-        const product = res.data.data
-        editingIsMapped.value = Boolean(product.is_mapped)
-        populateForm(product)
-      }).catch((err: any) => {
-        if (isNotifiedError(err)) return
-        notifyError(t('admin.products.errors.operationFailed', { message: err?.message || '' }))
-        closeModal()
-      })
-    } else {
-      isEditing.value = false
-      editingIsMapped.value = false
-      resetForm()
-    }
-  }
+  },
+  { immediate: true }
 )
 </script>
 
@@ -736,7 +703,8 @@ watch(
       <DialogHeader>
         <DialogTitle>{{ isEditing ? t('admin.products.modal.editTitle') : t('admin.products.modal.createTitle') }}</DialogTitle>
       </DialogHeader>
-      <form class="space-y-6" @submit.prevent="handleSubmit">
+      <slot v-if="isEditing && !productLoading" name="promotion" :saved-product="savedProduct" />
+      <form :inert="productLoading" class="space-y-6" @submit.prevent="handleSubmit">
         <div class="border-b border-border">
           <div class="flex gap-2 overflow-x-auto pb-1 sm:gap-4">
             <button
@@ -760,8 +728,7 @@ watch(
 
           <div class="col-span-1">
             <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.products.form.slug') }}</label>
-            <Button type="button" variant="outline" size="sm" class="mb-2" :disabled="generatingSlug" @click="generateSlug">根据名称生成</Button>
-            <Input v-model="form.slug" pattern="[a-z0-9]+(-[a-z0-9]+)*" maxlength="80" required :placeholder="t('admin.products.form.slugPlaceholder')" />
+            <Input v-model="form.slug" required :placeholder="t('admin.products.form.slugPlaceholder')" />
             <p class="mt-1 text-xs text-muted-foreground">{{ t('admin.products.form.slugTip') }}</p>
           </div>
 
@@ -770,8 +737,6 @@ watch(
             <Input v-model="form.seo_meta.keywords[currentLang]" :placeholder="t('admin.products.form.seoMetaKeywordsPlaceholder')" />
             <p class="mt-1 text-xs text-muted-foreground">{{ t('admin.products.form.seoMetaKeywordsTip') }}</p>
           </div>
-
-          <div class="col-span-1 md:col-span-2"><SeoShareImage :model-value="form.seo_meta.og_image" @update:model-value="updateShareImage" /></div>
 
           <div class="col-span-1 md:col-span-2">
             <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.products.form.seoMetaDescription', { lang: getCurrentLangName() }) }}</label>
@@ -1088,7 +1053,6 @@ watch(
             <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.products.form.content', { lang: getCurrentLangName() }) }}</label>
             <RichEditor :model-value="form.content[currentLang] || ''" @update:model-value="(v: string) => form.content[currentLang] = v" :placeholder="t('admin.products.form.contentPlaceholder')" />
             <p class="mt-1 text-xs text-muted-foreground">{{ t('admin.products.form.contentTip') }}</p>
-            <ProductContentCheck :product-id="props.productId" :category-id="form.category_id" :content="form.content[currentLang] || ''" :language="currentLang" />
           </div>
 
           <div class="col-span-1 md:col-span-2">
@@ -1140,7 +1104,7 @@ watch(
 
         <div class="flex flex-col-reverse gap-3 border-t border-border pt-6 sm:flex-row sm:justify-end">
           <Button type="button" variant="outline" class="w-full sm:w-auto" @click="closeModal">{{ t('admin.common.cancel') }}</Button>
-          <Button type="submit" class="w-full sm:w-auto" :disabled="submitting">
+          <Button type="submit" class="w-full sm:w-auto" :disabled="submitting || productLoading">
             {{ submitting ? t('admin.products.actions.submitting') : isEditing ? t('admin.products.actions.saveChanges') : t('admin.products.actions.createNow') }}
           </Button>
         </div>

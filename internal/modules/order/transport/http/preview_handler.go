@@ -13,6 +13,7 @@ import (
 	productdomain "github.com/dujiao-next/internal/modules/catalog/product/domain"
 	"github.com/dujiao-next/internal/modules/catalog/product/manualform"
 	couponcontract "github.com/dujiao-next/internal/modules/coupon/contract"
+	paymentdomain "github.com/dujiao-next/internal/modules/payment/domain"
 	promotioncontract "github.com/dujiao-next/internal/modules/promotion/contract"
 	resellermodule "github.com/dujiao-next/internal/modules/reseller/contract"
 	"github.com/dujiao-next/internal/platform/http/ginutil"
@@ -79,10 +80,11 @@ func WrapRiskRateLimited(retryAfter int64, err error) error {
 
 // OrderItemRequest 订单项请求
 type OrderItemRequest struct {
-	ProductID       uint   `json:"product_id" binding:"required"`
-	SKUID           uint   `json:"sku_id"`
-	Quantity        int    `json:"quantity" binding:"required"`
-	FulfillmentType string `json:"fulfillment_type"`
+	ExpectedUnitPrice string `json:"expected_unit_price" binding:"max=32"`
+	ProductID         uint   `json:"product_id" binding:"required"`
+	SKUID             uint   `json:"sku_id"`
+	Quantity          int    `json:"quantity" binding:"required"`
+	FulfillmentType   string `json:"fulfillment_type"`
 }
 
 // CreateOrderRequest 用户订单预览/创建请求体（preview 使用）。
@@ -108,14 +110,17 @@ type CreateGuestOrderRequest struct {
 
 // CreateOrderItem 创建/预览订单项。
 type CreateOrderItem struct {
-	ProductID       uint
-	SKUID           uint
-	Quantity        int
-	FulfillmentType string
+	ExpectedUnitPrice string
+	ProductID         uint
+	SKUID             uint
+	Quantity          int
+	FulfillmentType   string
 }
 
 // CreateOrderInput 用户订单预览输入。
 type CreateOrderInput struct {
+	ChannelID           uint
+	UseBalance          bool
 	UserID              uint
 	Tenant              resellermodule.TenantContext
 	Items               []CreateOrderItem
@@ -128,6 +133,7 @@ type CreateOrderInput struct {
 
 // CreateGuestOrderInput 游客订单预览输入。
 type CreateGuestOrderInput struct {
+	ChannelID           uint
 	Email               string
 	OrderPassword       string
 	Locale              string
@@ -325,6 +331,7 @@ func respondGuestOrderCreateError(c *gin.Context, err error) {
 }
 
 var orderRiskControlErrorRules = []mappedError{
+	{target: paymentdomain.ErrXRPayAmountBusy, code: response.CodeBadRequest, key: "error.payment_channel_busy"},
 	{target: ErrRiskIPBlacklisted, code: response.CodeForbidden, key: "error.risk_ip_blacklisted"},
 	{target: ErrRiskClientIPUnavailable, code: response.CodeForbidden, key: "error.risk_client_ip_unavailable"},
 	{target: ErrRiskTooManyPendingOrders, code: response.CodeTooManyRequests, key: "error.risk_too_many_pending_orders"},
@@ -369,6 +376,9 @@ var userOrderCommonErrorRules = []mappedError{
 	{target: couponcontract.ErrPaymentRoleMemberOnly, code: response.CodeBadRequest, key: "error.coupon_payment_role_member_only"},
 	{target: couponcontract.ErrMemberLevelNotAllowed, code: response.CodeBadRequest, key: "error.coupon_member_level_not_allowed"},
 	{target: couponcontract.ErrWholesaleDisabled, code: response.CodeBadRequest, key: "error.coupon_wholesale_disabled"},
+	{target: promotioncontract.ErrMarginUnsafe, code: response.CodeBadRequest, key: "error.sale_unavailable"},
+	{target: promotioncontract.ErrMarginCoupon, code: response.CodeBadRequest, key: "error.margin_coupon"},
+	{target: promotioncontract.ErrPriceChanged, code: response.CodeBadRequest, key: "error.price_changed"},
 	{target: promotioncontract.ErrInvalid, code: response.CodeBadRequest, key: "error.promotion_invalid"},
 	{target: manualform.ErrSchemaInvalid, code: response.CodeBadRequest, key: "error.manual_form_schema_invalid"},
 	{target: manualform.ErrRequiredMissing, code: response.CodeBadRequest, key: "error.manual_form_required_missing"},
@@ -427,5 +437,8 @@ var guestOrderPreviewExtraErrorRules = []mappedError{
 	{target: couponcontract.ErrPaymentRoleMemberOnly, code: response.CodeBadRequest, key: "error.coupon_payment_role_member_only"},
 	{target: couponcontract.ErrMemberLevelNotAllowed, code: response.CodeBadRequest, key: "error.coupon_member_level_not_allowed"},
 	{target: couponcontract.ErrWholesaleDisabled, code: response.CodeBadRequest, key: "error.coupon_wholesale_disabled"},
+	{target: promotioncontract.ErrMarginUnsafe, code: response.CodeBadRequest, key: "error.sale_unavailable"},
+	{target: promotioncontract.ErrMarginCoupon, code: response.CodeBadRequest, key: "error.margin_coupon"},
+	{target: promotioncontract.ErrPriceChanged, code: response.CodeBadRequest, key: "error.price_changed"},
 	{target: promotioncontract.ErrInvalid, code: response.CodeBadRequest, key: "error.promotion_invalid"},
 }

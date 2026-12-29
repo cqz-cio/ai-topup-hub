@@ -30,6 +30,7 @@ type ACGFakaAdapter struct {
 	baseURL, merchantID, secret, uploadsDir string
 	client                                  *http.Client
 	amountLimiter                           *rate.Limiter
+	usesEllaixCurrency                      bool
 }
 
 var _ Adapter = (*ACGFakaAdapter)(nil)
@@ -48,7 +49,8 @@ func NewACGFakaAdapter(conn *siteconnectiondomain.Connection, uploadsDir string)
 		return nil, errors.New("acg-faka requires a numeric merchant ID and merchant secret")
 	}
 	return &ACGFakaAdapter{
-		baseURL: base.String(), merchantID: conn.ApiKey, secret: conn.ApiSecret, uploadsDir: uploadsDir,
+		usesEllaixCurrency: strings.EqualFold(base.Hostname(), "ellaixshop.com") || strings.EqualFold(base.Hostname(), "www.ellaixshop.com"),
+		baseURL:            base.String(), merchantID: conn.ApiKey, secret: conn.ApiSecret, uploadsDir: uploadsDir,
 		client:        &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		amountLimiter: acgAmountLimiter,
 	}, nil
@@ -168,7 +170,11 @@ func (a *ACGFakaAdapter) Ping(ctx context.Context) (*PingResult, error) {
 		return nil, errors.New("acg-faka returned invalid balance")
 	}
 	id, _ := strconv.ParseUint(a.merchantID, 10, 64)
-	return &PingResult{SiteName: data.ShopName, ProtocolVersion: "acg-faka-shared", UserID: uint(id), Balance: amount.StringFixed(2), Currency: "CNY"}, nil
+	setting, err := a.publishedCurrency(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &PingResult{SiteName: data.ShopName, ProtocolVersion: "acg-faka-shared", UserID: uint(id), Balance: amount.StringFixed(2), Currency: setting.Code, CNYRate: string(setting.Rate)}, nil
 }
 
 type acgCommodity struct {
@@ -223,7 +229,7 @@ func acgSupported(product acgCommodity) bool {
 	return product.ID > 0 && product.Code != "" && product.Status == 1 && product.DeliveryWay == 0 && acgEmptyConfig(product.Config) && acgEmptyConfig(product.Widget)
 }
 
-func (a *ACGFakaAdapter) product(product acgCommodity) UpstreamProduct {
+func (a *ACGFakaAdapter) product(product acgCommodity, setting acgCurrency) UpstreamProduct {
 	price := product.FactoryPrice
 	if price == "" {
 		price = product.UserPrice
@@ -248,7 +254,11 @@ func (a *ACGFakaAdapter) product(product acgCommodity) UpstreamProduct {
 			}
 		}
 	}
-	return UpstreamProduct{ID: product.ID, CategoryID: product.CategoryID, Title: jsonmap.JSON{"zh-CN": product.Name}, Description: jsonmap.JSON{"zh-CN": regexp.MustCompile(`<[^>]*>`).ReplaceAllString(product.Description, "")}, Content: jsonmap.JSON{"zh-CN": product.Description}, Images: images, PriceAmount: amount.StringFixed(2), Currency: "CNY", FulfillmentType: constants.FulfillmentTypeAuto, IsActive: active, SKUs: []UpstreamSKU{{ID: product.ID, SKUCode: fmt.Sprintf("acg-%d", product.ID), SpecValues: jsonmap.JSON{}, PriceAmount: amount.StringFixed(2), StockQuantity: stock, StockStatus: func() string {
+	rate := decimal.Zero
+	if setting.Rate != "" {
+		rate = decimal.RequireFromString(string(setting.Rate))
+	}
+	return UpstreamProduct{ID: product.ID, CategoryID: product.CategoryID, Title: jsonmap.JSON{"zh-CN": product.Name}, Description: jsonmap.JSON{"zh-CN": regexp.MustCompile(`<[^>]*>`).ReplaceAllString(product.Description, "")}, Content: jsonmap.JSON{"zh-CN": product.Description}, Images: images, PriceAmount: amount.StringFixed(2), Currency: setting.Code, SupplierCNYRate: rate, FulfillmentType: constants.FulfillmentTypeAuto, IsActive: active, SKUs: []UpstreamSKU{{ID: product.ID, SKUCode: fmt.Sprintf("acg-%d", product.ID), SpecValues: jsonmap.JSON{}, PriceAmount: amount.StringFixed(2), StockQuantity: stock, StockStatus: func() string {
 		if stock > 0 {
 			return "in_stock"
 		}
@@ -295,13 +305,27 @@ func (a *ACGFakaAdapter) ListProducts(ctx context.Context, opts ListProductsOpts
 		start = min((page-1)*size, len(flat))
 	}
 	end := min(start+size, len(flat))
+	setting, err := a.publishedCurrency(ctx)
+	if err != nil {
+		return nil, err
+	}
 	result := &ProductListResult{Total: len(flat), Items: []UpstreamProduct{}, IncludesInactive: false}
 	for _, product := range flat[start:end] {
 		detail, err := a.detail(ctx, product)
 		if err != nil {
 			return nil, err
 		}
-		result.Items = append(result.Items, a.product(detail))
+		if a.usesEllaixCurrency && acgSupported(detail) {
+			price, currency, err := a.quote(ctx, detail.Code, 1)
+			if err != nil {
+				return nil, err
+			}
+			if currency != setting.Code {
+				return nil, errors.New("supplier quote currency changed")
+			}
+			detail.FactoryPrice = acgString(price.StringFixed(2))
+		}
+		result.Items = append(result.Items, a.product(detail, setting))
 	}
 	return result, nil
 }
@@ -321,19 +345,23 @@ func (a *ACGFakaAdapter) loadProduct(ctx context.Context, id uint) (acgCommodity
 	return acgCommodity{}, ErrUpstreamProductUnavailable
 }
 
-func (a *ACGFakaAdapter) quote(ctx context.Context, code string, quantity int) (decimal.Decimal, error) {
+func (a *ACGFakaAdapter) quote(ctx context.Context, code string, quantity int) (decimal.Decimal, string, error) {
 	var quote struct {
 		Price    acgString `json:"price"`
 		Currency string    `json:"currency_code"`
 	}
 	if err := a.post(ctx, "/shared/commodity/valuation", url.Values{"code": {code}, "num": {strconv.Itoa(quantity)}, "race": {""}, "card_id": {"0"}}, &quote); err != nil {
-		return decimal.Zero, err
+		return decimal.Zero, "", err
 	}
 	amount, err := decimal.NewFromString(string(quote.Price))
-	if err != nil || !amount.GreaterThan(decimal.Zero) {
-		return decimal.Zero, errors.New("acg-faka returned an invalid price")
+	currency := strings.ToUpper(strings.TrimSpace(quote.Currency))
+	if !a.usesEllaixCurrency {
+		currency = "CNY"
 	}
-	return amount, nil
+	if err != nil || !amount.GreaterThan(decimal.Zero) || currency == "" {
+		return decimal.Zero, "", errors.New("acg-faka returned an invalid price or missing currency")
+	}
+	return amount, currency, nil
 }
 func (a *ACGFakaAdapter) stock(ctx context.Context, code string) (int, error) {
 	var data struct {
@@ -354,10 +382,17 @@ func (a *ACGFakaAdapter) GetProduct(ctx context.Context, id uint) (*UpstreamProd
 	if err != nil {
 		return nil, err
 	}
+	setting, err := a.publishedCurrency(ctx)
+	if err != nil {
+		return nil, err
+	}
 	if acgSupported(product) {
-		price, err := a.quote(ctx, product.Code, 1)
+		price, currency, err := a.quote(ctx, product.Code, 1)
 		if err != nil {
 			return nil, err
+		}
+		if currency != setting.Code {
+			return nil, errors.New("supplier quote and conversion have different currencies")
 		}
 		product.FactoryPrice = acgString(price.StringFixed(2))
 		stock, err := a.stock(ctx, product.Code)
@@ -366,7 +401,7 @@ func (a *ACGFakaAdapter) GetProduct(ctx context.Context, id uint) (*UpstreamProd
 		}
 		product.Stock = acgString(strconv.Itoa(stock))
 	}
-	result := a.product(product)
+	result := a.product(product, setting)
 	return &result, nil
 }
 
@@ -411,12 +446,15 @@ func (a *ACGFakaAdapter) CreateOrder(ctx context.Context, request CreateUpstream
 	if (product.Minimum > 0 && request.Quantity < product.Minimum) || (product.Maximum > 0 && request.Quantity > product.Maximum) {
 		return rejected("invalid_request", "quantity is outside supplier limits")
 	}
-	amount, err := a.quote(ctx, product.Code, request.Quantity)
+	amount, currency, err := a.quote(ctx, product.Code, request.Quantity)
 	if err != nil {
 		return rejected("supplier_unavailable", err.Error())
 	}
 	if amount.GreaterThan(maximum) {
 		return rejected("upstream_price_changed", "supplier cost exceeds this paid order's purchase cost limit; review the order before purchasing")
+	}
+	if request.MaxAmountCurrency != "" && request.MaxAmountCurrency != currency {
+		return rejected("upstream_price_changed", "supplier quote currency differs from the order's purchase limit")
 	}
 	stock, err := a.stock(ctx, product.Code)
 	if err != nil {
@@ -430,6 +468,9 @@ func (a *ACGFakaAdapter) CreateOrder(ctx context.Context, request CreateUpstream
 		return rejected("supplier_unavailable", err.Error())
 	}
 	balance, _ := decimal.NewFromString(account.Balance)
+	if account.Currency != currency {
+		return rejected("supplier_unavailable", "supplier balance and price quote use different currencies")
+	}
 	if balance.LessThan(amount) {
 		return rejected("insufficient_balance", "supplier merchant balance is insufficient")
 	}
@@ -459,7 +500,7 @@ func (a *ACGFakaAdapter) CreateOrder(ctx context.Context, request CreateUpstream
 	if data.OrderNo == "" || err != nil || !paid.GreaterThan(decimal.Zero) {
 		return nil, errors.New("acg-faka purchase response is incomplete; reconcile it before any retry")
 	}
-	result := &CreateUpstreamOrderResp{OK: true, OrderNo: string(data.OrderNo), Status: "accepted", Amount: paid.StringFixed(2), Currency: "CNY"}
+	result := &CreateUpstreamOrderResp{OK: true, OrderNo: string(data.OrderNo), Status: "accepted", Amount: paid.StringFixed(2), Currency: currency, CNYRate: account.CNYRate}
 	if strings.TrimSpace(string(data.Secret)) != "" {
 		result.Fulfillment = &UpstreamFulfillment{Type: constants.FulfillmentTypeAuto, Status: "delivered", Payload: string(data.Secret)}
 		result.Status = "delivered"
@@ -483,7 +524,7 @@ func (a *ACGFakaAdapter) queryOrder(ctx context.Context, orderNo string) (*Upstr
 	if data.Status == nil || (*data.Status != 0 && *data.Status != 1) {
 		return nil, nil, errors.New("acg-faka returned invalid order status")
 	}
-	result := &UpstreamOrderDetail{OrderNo: orderNo, Status: "accepted", Currency: "CNY"}
+	result := &UpstreamOrderDetail{OrderNo: orderNo, Status: "accepted"}
 	if *data.Status == 1 && strings.TrimSpace(string(data.Secret)) != "" {
 		result.Status = "delivered"
 		result.Fulfillment = &UpstreamFulfillment{Type: constants.FulfillmentTypeAuto, Status: "delivered", Payload: string(data.Secret)}
@@ -521,9 +562,8 @@ func (a *ACGFakaAdapter) GetOrderWithAmountByReference(ctx context.Context, orde
 	if string(state.OrderNo) != orderNo || state.Status == nil || *state.Status != 1 || *query.Status != *state.Status {
 		return nil, errors.New("acg-faka amount response does not identify the same paid order")
 	}
-	// Purchases are settled from the supplier's prepaid balance. Currency labels
-	// are informational and may change independently of the numeric balance-unit
-	// amount, so they must not block delivery or financial reconciliation.
+	// The amount belongs to the supplier's prepaid balance. Prefer its explicit
+	// receipt denomination when present.
 	if !acgBalanceAmount.MatchString(string(state.Amount)) {
 		return nil, errors.New("acg-faka amount response is missing or invalid")
 	}
@@ -532,6 +572,17 @@ func (a *ACGFakaAdapter) GetOrderWithAmountByReference(ctx context.Context, orde
 		return nil, errors.New("acg-faka amount response is invalid")
 	}
 	result.Amount = amount.StringFixed(2)
+	result.Currency = strings.ToUpper(strings.TrimSpace(state.CurrencyCode))
+	if result.Currency == "" {
+		result.Currency = strings.ToUpper(strings.TrimSpace(state.Currency))
+	} else if state.Currency != "" && !strings.EqualFold(state.Currency, result.Currency) {
+		return nil, errors.New("conflicting supplier amount currencies")
+	}
+	if result.Currency == "" {
+		// This endpoint returns the original native charge. Today's public
+		// currency cannot identify a receipt issued before a currency change.
+		result.AmountInOriginalCurrency = true
+	}
 	return result, nil
 }
 func (a *ACGFakaAdapter) GetOrder(ctx context.Context, id uint) (*UpstreamOrderDetail, error) {

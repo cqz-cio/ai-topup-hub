@@ -67,6 +67,12 @@ const routes = [
         meta: { permission: 'GET:/admin/orders' },
       },
       {
+        path: 'ip-bans',
+        name: 'ip-bans',
+        component: () => import('@/views/admin/IPBans.vue'),
+        meta: { permission: 'GET:/admin/ip-bans' },
+      },
+      {
         path: 'order-risk-control',
         name: 'order-risk-control',
         component: () => import('@/views/admin/OrderRiskControl.vue'),

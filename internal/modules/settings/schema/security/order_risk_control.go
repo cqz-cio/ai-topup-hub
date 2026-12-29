@@ -2,8 +2,6 @@ package settingssecurity
 
 import (
 	"encoding/json"
-	"net"
-	"strings"
 
 	"github.com/dujiao-next/internal/shared/jsonmap"
 )
@@ -16,11 +14,6 @@ type OrderRateLimitConfig struct {
 	WindowSeconds int  `json:"window_seconds"`
 	MaxRequests   int  `json:"max_requests"`
 	BlockSeconds  int  `json:"block_seconds"`
-}
-
-// OrderRiskCommonPolicy 保存与购买身份无关的订单风控策略。
-type OrderRiskCommonPolicy struct {
-	IPBlacklist []string `json:"ip_blacklist"`
 }
 
 // OrderRiskGuestPolicy 保存以可信客户端 IP 为主体的游客库存保护策略。
@@ -46,7 +39,6 @@ type OrderRiskMemberPolicy struct {
 type OrderRiskControlConfig struct {
 	Version int                   `json:"version"`
 	Enabled bool                  `json:"enabled"`
-	Common  OrderRiskCommonPolicy `json:"common"`
 	Guest   OrderRiskGuestPolicy  `json:"guest"`
 	Member  OrderRiskMemberPolicy `json:"member"`
 }
@@ -56,7 +48,6 @@ func DefaultOrderRiskControlConfig() OrderRiskControlConfig {
 	return OrderRiskControlConfig{
 		Version: orderRiskControlVersion,
 		Enabled: false,
-		Common:  OrderRiskCommonPolicy{IPBlacklist: []string{}},
 		Guest: OrderRiskGuestPolicy{
 			Enabled:                        true,
 			MaxPendingOrdersPerIP:          2,
@@ -100,20 +91,6 @@ func NormalizeOrderRiskControlConfig(cfg OrderRiskControlConfig) OrderRiskContro
 	cfg.Member.MaxQuantityPerProductPerOrder = normalizeRiskLimit(cfg.Member.MaxQuantityPerProductPerOrder, 100000, defaults.Member.MaxQuantityPerProductPerOrder)
 	cfg.Member.RateLimit = normalizeRateLimit(cfg.Member.RateLimit, defaults.Member.RateLimit)
 
-	cleanIPs := make([]string, 0, len(cfg.Common.IPBlacklist))
-	seen := make(map[string]struct{}, len(cfg.Common.IPBlacklist))
-	for _, raw := range cfg.Common.IPBlacklist {
-		entry := strings.TrimSpace(raw)
-		if entry == "" || !isValidIPOrCIDR(entry) {
-			continue
-		}
-		if _, exists := seen[entry]; exists {
-			continue
-		}
-		seen[entry] = struct{}{}
-		cleanIPs = append(cleanIPs, entry)
-	}
-	cfg.Common.IPBlacklist = cleanIPs
 	return cfg
 }
 
@@ -135,14 +112,6 @@ func normalizeRateLimit(cfg, fallback OrderRateLimitConfig) OrderRateLimitConfig
 		cfg.BlockSeconds = fallback.BlockSeconds
 	}
 	return cfg
-}
-
-func isValidIPOrCIDR(value string) bool {
-	if net.ParseIP(value) != nil {
-		return true
-	}
-	_, _, err := net.ParseCIDR(value)
-	return err == nil
 }
 
 // DecodeOrderRiskControlConfig 解析新版嵌套配置，并把旧版扁平配置一次性映射到游客/会员策略。
@@ -173,7 +142,6 @@ func DecodeOrderRiskControlConfig(raw jsonmap.JSON, fallback OrderRiskControlCon
 		MaxPendingOrdersPerUser *int                 `json:"max_pending_orders_per_user"`
 		MaxPendingOrdersPerIP   *int                 `json:"max_pending_orders_per_ip"`
 		OrderRateLimit          *flatRateLimitConfig `json:"order_rate_limit"`
-		IPBlacklist             []string             `json:"ip_blacklist"`
 	}
 	var old flatOrderRiskConfig
 	if err := json.Unmarshal(data, &old); err != nil {
@@ -216,9 +184,6 @@ func DecodeOrderRiskControlConfig(raw jsonmap.JSON, fallback OrderRiskControlCon
 		}
 		result.Guest.RateLimit = legacyRateLimit
 		result.Member.RateLimit = legacyRateLimit
-	}
-	if old.IPBlacklist != nil {
-		result.Common.IPBlacklist = old.IPBlacklist
 	}
 	return NormalizeOrderRiskControlConfig(result)
 }

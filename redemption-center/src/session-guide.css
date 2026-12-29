@@ -7,6 +7,9 @@
   color: var(--ink);
 }
 .session-guide-heading { font-size: 14px; font-weight: 700; margin-bottom: 16px; }
+.modal.session-guide-modal { max-width: 640px; max-height: calc(100dvh - 40px); overflow-y: auto; overscroll-behavior: contain; }
+.session-guide-modal .session-guide li p { font-size: 12px; margin: 0; }
+.session-guide-modal .session-guide { margin-bottom: 0; }
 .session-guide ol { list-style: none; padding: 0; margin: 0; display: grid; gap: 18px; }
 .session-guide li { display: grid; grid-template-columns: 25px minmax(0, 1fr); gap: 11px; align-items: start; }
 .session-guide-number { display: grid; place-items: center; height: 25px; width: 25px; border-radius: 50%; background: #21664f; color: white; font-size: 12px; font-weight: 700; }

@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/dujiao-next/internal/constants"
+	ordercontract "github.com/dujiao-next/internal/modules/order/contract"
 	orderdomain "github.com/dujiao-next/internal/modules/order/domain"
 	procurementcontract "github.com/dujiao-next/internal/modules/procurement/contract"
 	procurementdomain "github.com/dujiao-next/internal/modules/procurement/domain"
@@ -65,6 +67,7 @@ type Source interface {
 	GetByID(id uint) (*orderdomain.Order, error)
 	GetByIDs(ids []uint) ([]orderdomain.Order, error)
 	UpdateStatus(id uint, status string, updates map[string]interface{}) error
+	WithinTransaction(func(ordercontract.Transaction) error) error
 }
 
 type Reader struct {
@@ -102,6 +105,19 @@ func (r *Reader) GetByIDs(ids []uint) ([]procurementdomain.LocalOrder, error) {
 }
 
 func (r *Reader) UpdateStatus(id uint, status string, updates map[string]interface{}) error {
+	// Acceptance and failure workers may resume after a manual delivery.
+	if status == constants.OrderStatusFulfilling || status == constants.OrderStatusPaid {
+		return r.source.WithinTransaction(func(tx ordercontract.Transaction) error {
+			order, err := tx.Orders().GetByIDForUpdate(id)
+			if err != nil || order == nil {
+				return err
+			}
+			if order.Status != constants.OrderStatusPaid && order.Status != constants.OrderStatusFulfilling {
+				return nil
+			}
+			return tx.Orders().UpdateStatus(id, status, updates)
+		})
+	}
 	return r.source.UpdateStatus(id, status, updates)
 }
 
@@ -119,6 +135,7 @@ func MapOrder(order orderdomain.Order) procurementdomain.LocalOrder {
 		result.Items = append(result.Items, procurementdomain.LocalOrderItem{
 			ProductID: item.ProductID, SKUID: item.SKUID,
 			Title: item.TitleJSON, SKUSnapshot: item.SKUSnapshotJSON,
+			SupplierCost: item.SupplierCost, CostTotal: item.CostTotal,
 			CostPrice: item.CostPrice, Quantity: item.Quantity, TotalPrice: item.TotalPrice,
 			FulfillmentType: item.FulfillmentType, ManualFormSubmissionJSON: item.ManualFormSubmissionJSON,
 		})

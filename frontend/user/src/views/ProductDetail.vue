@@ -46,9 +46,12 @@
 
         <!-- Main Info Card -->
         <div class="product-overview">
-          <div class="product-overview-layout">
+          <div class="product-overview-layout" :class="{ 'gemini-account': geminiOptions }">
             <div class="product-media-panel">
-              <ProductImageGallery
+              <RouterLink v-if="geminiOptions" :to="geminiCategory" class="gemini-art" :aria-label="categoryName">
+                <img :src="images[0]" :alt="getLocalizedText(product.title)" width="263" height="263" />
+              </RouterLink>
+              <ProductImageGallery v-else
                 class="desktop-product-gallery"
                 :images="images"
                 :current-image="currentImage"
@@ -58,7 +61,8 @@
               <div class="product-media-copy">
                 <section v-if="getLocalizedText(product.description)" class="product-description">
                   <h2>{{ t('productDetail.description') }}</h2>
-                  <p>{{ getLocalizedText(product.description) }}</p>
+                  <p v-if="geminiOptions" class="gemini-intro">{{ getLocalizedText(product.description).split('。').join('。\n').trim() }}</p>
+                  <p v-else>{{ getLocalizedText(product.description) }}</p>
                 </section>
                 <ProductPurchaseGuide :slug="product.slug" :aliases="product.slug_aliases" hide-redemption class="product-conditions product-conditions-desktop" />
               </div>
@@ -67,7 +71,10 @@
             <!-- Product Info (Right) -->
             <div class="product-purchase-panel">
               <div class="product-purchase-summary">
-                <div v-if="categoryName || product.tags?.length" class="product-meta">
+                <RouterLink v-if="geminiOptions" :to="geminiCategory" class="gemini-mobile-logo" :aria-label="categoryName">
+                  <img :src="images[0]" :alt="getLocalizedText(product.title)" width="59" height="59" />
+                </RouterLink>
+                <div v-else-if="categoryName || product.tags?.length" class="product-meta">
                 <div v-if="categoryName" class="text-xs uppercase tracking-wider text-muted-foreground">
                   {{ t('productDetail.categoryLabel') }} · <RouterLink v-if="product.category?.slug" :to="`/categories/${encodeURIComponent(product.category.slug)}`" class="underline">{{ categoryName }}</RouterLink><span v-else>{{ categoryName }}</span>
                 </div>
@@ -105,9 +112,46 @@
                   </Badge>
                 </div>
 
-                <ProductImageGallery class="mobile-product-gallery" :images="images" :current-image="currentImage" :product-title="getLocalizedText(product.title)" @update:current-image="currentImage = $event" />
-                <div class="product-price-options">
-                <div class="product-price" ref="priceSection">
+                <ProductImageGallery v-if="!geminiOptions" class="mobile-product-gallery" :images="images" :current-image="currentImage" :product-title="getLocalizedText(product.title)" @update:current-image="currentImage = $event" />
+                <section v-if="geminiOptions" class="gemini-picker" aria-labelledby="gemini-pick">
+                  <div class="gemini-heading">
+                    <h2 id="gemini-pick">{{ t('productDetail.skuTitle') }}</h2>
+                    <span>实付成品号</span><span class="gemini-unit">单价</span>
+                  </div>
+                  <div class="gemini-choices">
+                    <button v-for="option in geminiOptions" :key="option.id" type="button"
+                      class="gemini-choice" :class="{ 'gemini-web': option.web }"
+                      :aria-pressed="option.id === selectedSkuId" :data-sku="option.id"
+                      :disabled="!isSkuPurchasable(option.sku)" @click="selectedSkuId = option.id">
+                      <span class="gemini-radio" aria-hidden="true">
+                        <svg v-if="option.id === selectedSkuId" viewBox="0 0 16 16" width="13" height="13" fill="none">
+                          <path d="M3.3 8.3 6.5 11.4 12.8 4.9" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+                        </svg>
+                      </span>
+                      <span class="gemini-name">
+                        <b>{{ option.edition }}</b><small>{{ option.detail }}</small>
+                        <span class="gemini-small">{{ option.compact }}</span>
+                        <small v-if="option.sku.stock_status !== 'unlimited' || !isSkuPurchasable(option.sku)" class="gemini-stock">{{ skuStockText(option.sku) }}</small>
+                      </span>
+                      <strong>¥{{ option.amount }}</strong>
+                    </button>
+                  </div>
+                  <p v-if="requiresSKUSelection" class="mt-2 text-xs text-amber-700">{{ t('productDetail.skuRequired') }}</p>
+                </section>
+                <div v-else class="product-price-options" :class="{ 'sale-detail': offer }" :data-sale-protected="offer ? '' : undefined">
+                <SaleStrip v-if="offer" :offer="offer" detail />
+                <div v-if="pricedSku?.price_unavailable" class="product-price">{{ t('timedOffer.unavailable') }}</div>
+                <div v-else-if="offer" class="product-price">
+                  <div class="sale-label">
+                    {{ t('timedOffer.' + offer.audience) }}
+                    <span class="sale-saved">{{ t('timedOffer.save') }} {{ saleSaving(offer.regular, offerPrice, siteCurrency) }}</span>
+                  </div>
+                  <div class="sale-amounts">
+                    <strong>{{ saleMoney(offerPrice, siteCurrency, true) }}</strong>
+                    <del>{{ saleMoney(offer.regular, siteCurrency, true) }}</del>
+                  </div>
+                </div>
+                <div v-else class="product-price" ref="priceSection">
                   <div class="mb-3 flex flex-wrap items-center gap-2">
                     <span class="text-sm text-muted-foreground">{{ t('products.price') }}</span>
                     <Badge v-if="(selectedSku && hasSkuPromotionPrice(selectedSku)) || (!selectedSku && hasPromotionPrice(product))" variant="danger">
@@ -306,6 +350,9 @@
                       <Plus class="w-4 h-4" :stroke-width="2.5" />
                     </button>
                   </div>
+                  <div v-if="geminiOptions && geminiTotal" class="gemini-sum" aria-live="polite">
+                    <span>合计</span><strong><small>¥</small>{{ geminiTotal }}</strong>
+                  </div>
                 </div>
 
               <!-- Purchase Actions (Desktop + original position) -->
@@ -401,7 +448,7 @@
           :show-sku-promotion-price="mobileBarShowSkuPromotionPrice"
           :sku-promotion-price-display="mobileBarSkuPromotionPriceDisplay"
           :show-sku-price="mobileBarShowSkuPrice"
-          :sku-price-display="mobileBarSkuPriceDisplay"
+          :sku-price-display="geminiUnit ? formatPrice(geminiUnit, siteCurrency) : mobileBarSkuPriceDisplay"
           :show-product-promotion-price="mobileBarShowProductPromotionPrice"
           :product-promotion-price-display="mobileBarProductPromotionPriceDisplay"
           :product-price-display="mobileBarProductPriceDisplay"
@@ -433,6 +480,9 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue'
+import SaleStrip from '../components/commerce/SaleStrip.vue'
+import { saleMoney, saleSaving } from '../utils/timedOffer'
 import ProductPurchaseGuide from '../components/product/ProductPurchaseGuide.vue'
 import GrokRelatedProducts from '../components/product/GrokRelatedProducts.vue'
 import OceanPurchaseButton from '../components/product/OceanPurchaseButton.vue'
@@ -446,6 +496,9 @@ import { ArrowLeft, FileText, Lock, Minus, Pencil, Plus, RotateCw, Tag, UserPlus
 import { getImageUrl } from '../utils/image'
 import ProductDetailContent from '../components/product/ProductDetailContent.vue'
 import { useProductDetail } from '../composables/useProductDetail'
+import { useMediaQuery } from '@vueuse/core'
+import { geminiAccountOptions, geminiAccountTotal } from '../utils/geminiAccount'
+import './geminiAccount.css'
 import ProductImageGallery from '../components/product/ProductImageGallery.vue'
 import ProductMobileBar from '../components/product/ProductMobileBar.vue'
 import BreadcrumbNav from '../components/BreadcrumbNav.vue'
@@ -454,7 +507,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 // 全部业务逻辑由 useProductDetail 提供（与 vault 模板共用，保证功能一致）
 const {
@@ -481,6 +534,20 @@ const {
   mobileBarShowSkuPrice, mobileBarSkuPriceDisplay,
   mobileBarShowProductPromotionPrice, mobileBarProductPromotionPriceDisplay, mobileBarProductPriceDisplay,
 } = useProductDetail()
+
+const desktop = useMediaQuery('(min-width: 1024px)')
+const geminiOptions = computed(() => {
+  if (contactFirst.value || images.value.length !== 1) return null
+  const rows = geminiAccountOptions(product.value, activeSkus.value, locale.value, siteCurrency.value)
+  return desktop.value && rows ? rows.sort((a, b) => a.order - b.order) : rows
+})
+const geminiUnit = computed(() => geminiOptions.value?.find(opt => opt.id === selectedSkuId.value)?.amount)
+const geminiTotal = computed(() => geminiAccountTotal(geminiUnit.value, quantity.value))
+const geminiCategory = computed(() => '/categories/' + encodeURIComponent(product.value?.category?.slug || 'gemini'))
+
+const pricedSku = computed(() => selectedSku.value ?? product.value)
+const offer = computed(() => pricedSku.value?.timed_offer)
+const offerPrice = computed(() => pricedSku.value?.effective_price_amount)
 
 </script>
 

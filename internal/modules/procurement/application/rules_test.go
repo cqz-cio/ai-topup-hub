@@ -1,10 +1,14 @@
 package application
 
 import (
-	"github.com/dujiao-next/internal/constants"
+	"context"
+	"errors"
 	"testing"
 	"time"
 
+	"github.com/dujiao-next/internal/constants"
+	"github.com/dujiao-next/internal/modules/procurement/contract"
+	"github.com/dujiao-next/internal/modules/procurement/domain"
 	"github.com/dujiao-next/internal/shared/jsonmap"
 )
 
@@ -157,5 +161,66 @@ func TestIsUpstreamTransitionAllowed(t *testing.T) {
 		if got := isUpstreamTransitionAllowed(tc.current, tc.upstream); got != tc.want {
 			t.Errorf("(%s -> %s) = %v, want %v", tc.current, tc.upstream, got, tc.want)
 		}
+	}
+}
+
+type orderSourceLookup struct {
+	contract.UpstreamConnection
+	detail    *contract.UpstreamOrder
+	reference string
+}
+
+func (c *orderSourceLookup) Open(uint) (contract.UpstreamConnection, error) { return c, nil }
+func (c *orderSourceLookup) GetOrderByReference(_ context.Context, _ uint, number string) (*contract.UpstreamOrder, error) {
+	c.reference = number
+	return c.detail, nil
+}
+
+type orderSourceWriter struct {
+	contract.DeliveryRewriter
+	calls int
+}
+
+func (w *orderSourceWriter) Rewrite(_ *domain.LocalOrder, _ uint, f *contract.Fulfillment) (*contract.Fulfillment, error) {
+	w.calls++
+	if f.SourceOrderPayload == "" {
+		return nil, contract.ErrDeliverySiteMissing
+	}
+	return f, nil
+}
+
+func TestReadSourceOnlyFromMatchingDeliveredOrder(t *testing.T) {
+	purchase := &domain.Order{UpstreamOrderID: 71, UpstreamOrderNo: "supplier-71"}
+	for _, tc := range []struct {
+		name           string
+		id             uint
+		number, status string
+		ok             bool
+	}{
+		{"same", 71, "supplier-71", "delivered", true},
+		{"string reference", 0, "supplier-71", "completed", true},
+		{"different number", 71, "supplier-81", "delivered", false},
+		{"different id", 81, "supplier-71", "delivered", false},
+		{"no identity", 0, "", "delivered", false},
+		{"pending", 71, "supplier-71", "pending", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			original := &contract.Fulfillment{Type: "auto", Payload: "SIMULATED-VOUCHER"}
+			rich := "兑换站：wudi.cdk.bar\n卡密：SIMULATED-VOUCHER"
+			connection := &orderSourceLookup{detail: &contract.UpstreamOrder{OrderID: tc.id, OrderNo: tc.number, Status: tc.status, Fulfillment: &contract.Fulfillment{Type: "auto", Payload: rich}}}
+			writer := &orderSourceWriter{}
+			s := &Service{connections: connection, deliveryRewriter: writer}
+			got, err := s.rewriteWithOrderSource(&domain.LocalOrder{}, purchase, original)
+			if connection.reference != purchase.UpstreamOrderNo || original.SourceOrderPayload != "" {
+				t.Fatal("wrong lookup or original receipt overwritten")
+			}
+			if tc.ok {
+				if err != nil || writer.calls != 2 || got.Payload != original.Payload || got.SourceOrderPayload != rich {
+					t.Fatal("missing evidence from the saved purchase", err)
+				}
+			} else if !errors.Is(err, contract.ErrDeliverySiteMissing) || got != nil || writer.calls != 1 {
+				t.Fatal("used another order or an unfinished purchase", err)
+			}
+		})
 	}
 }

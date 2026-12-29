@@ -11,21 +11,25 @@ import (
 const defaultCurrency = "CNY"
 
 type Options struct {
-	WithdrawPolicy walletcontract.WithdrawPolicyReader
-	Repository     walletcontract.Repository
-	Transactions   walletcontract.UnitOfWork
+	ProtectOrderSpend   bool
+	VerificationHMACKey string
+	WithdrawPolicy      walletcontract.WithdrawPolicyReader
+	Repository          walletcontract.Repository
+	Transactions        walletcontract.UnitOfWork
 }
 
 type Service struct {
-	withdrawPolicy walletcontract.WithdrawPolicyReader
-	repository     walletcontract.Repository
-	transactions   walletcontract.UnitOfWork
+	protectOrderSpend   bool
+	verificationHMACKey string
+	withdrawPolicy      walletcontract.WithdrawPolicyReader
+	repository          walletcontract.Repository
+	transactions        walletcontract.UnitOfWork
 }
 
 var _ walletcontract.UseCase = (*Service)(nil)
 
 func NewService(options Options) *Service {
-	return &Service{repository: options.Repository, transactions: options.Transactions, withdrawPolicy: options.WithdrawPolicy}
+	return &Service{protectOrderSpend: options.ProtectOrderSpend, verificationHMACKey: options.VerificationHMACKey, repository: options.Repository, transactions: options.Transactions, withdrawPolicy: options.WithdrawPolicy}
 }
 
 func normalizeCurrency(currency string) string {

@@ -11,9 +11,8 @@ import (
 	"github.com/dujiao-next/internal/constants"
 	cardsecretdomain "github.com/dujiao-next/internal/modules/cardsecret/domain"
 	cartdomain "github.com/dujiao-next/internal/modules/cart/domain"
-	externalidentitydomain "github.com/dujiao-next/internal/modules/identity/externalidentity/domain"
-
 	productdomain "github.com/dujiao-next/internal/modules/catalog/product/domain"
+	externalidentitydomain "github.com/dujiao-next/internal/modules/identity/externalidentity/domain"
 	orderdomain "github.com/dujiao-next/internal/modules/order/domain"
 	procurementdomain "github.com/dujiao-next/internal/modules/procurement/domain"
 	resellerdomain "github.com/dujiao-next/internal/modules/reseller/domain"
@@ -636,5 +635,64 @@ func TestAutoMigrateReplacesSupersededProcurementConstraintName(t *testing.T) {
 	assertModelIndexesExist(t, db, &procurementdomain.Order{})
 	if !db.Migrator().HasConstraint(&procurementdomain.Order{}, procurementOrderForeignKeyConstraint) {
 		t.Errorf("procurement index repair removed canonical constraint %s", procurementOrderForeignKeyConstraint)
+	}
+}
+
+func TestFirstProductListingIsImmutable(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	must := func(e error) {
+		t.Helper()
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	must(err)
+	sqlDB, err := db.DB()
+	must(err)
+	sqlDB.SetMaxOpenConns(1)
+	defer sqlDB.Close()
+	must(db.AutoMigrate(&productdomain.Product{}))
+	old := time.Now().UTC().Add(-25 * 24 * time.Hour).Truncate(time.Second)
+	makeProduct := func(slug string, active bool) uint {
+		row := productdomain.Product{Slug: slug, TitleJSON: map[string]any{"zh-CN": slug}, IsActive: active, CreatedAt: old}
+		must(db.Create(&row).Error)
+		return row.ID
+	}
+	listed := func(id uint) *time.Time {
+		var row productdomain.Product
+		must(db.First(&row, id).Error)
+		return row.FirstListedAt
+	}
+	active := func(id uint, flag bool) {
+		must(db.Model(&productdomain.Product{}).Where("id = ?", id).Update("is_active", flag).Error)
+	}
+	legacy := makeProduct("pre-existing", true)
+	draft := makeProduct("draft", false)
+	must(recordProductListings(db))
+	if v := listed(legacy); v == nil || !v.Equal(old) {
+		t.Fatalf("wrong legacy date: %v", v)
+	}
+	if listed(draft) != nil {
+		t.Fatal("draft already listed")
+	}
+	active(draft, true)
+	live := makeProduct("published", true)
+	for _, id := range []uint{draft, live} {
+		when := listed(id)
+		if when == nil || time.Since(*when) > time.Minute || when.After(time.Now().Add(time.Second)) {
+			t.Fatalf("expected current UTC listing: %v", when)
+		}
+		active(id, false)
+		time.Sleep(4 * time.Millisecond)
+		active(id, true)
+		var product productdomain.Product
+		must(db.First(&product, id).Error)
+		product.SortOrder++
+		product.FirstListedAt = nil
+		must(db.Save(&product).Error)
+		must(recordProductListings(db))
+		if v := listed(id); v == nil || !v.Equal(*when) {
+			t.Fatal("relisting or metadata edit renewed badge")
+		}
 	}
 }

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onMounted, computed, reactive, ref, watch } from 'vue'
+import { useAdminAuthStore } from '@/stores/auth'
+import { onMounted, computed, nextTick, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
 import type { AdminGatewaySecurityTestResult, AdminMemberLevel } from '@/api/types'
@@ -1015,33 +1016,31 @@ function resetFormForCreate() {
   applyingChannelData.value = false
 }
 
-// --- Watch modelValue to reset form when dialog opens in create mode ---
-watch(
-  () => props.modelValue,
-  (open) => {
-    if (open && props.channelId === null) {
-      resetFormForCreate()
-    }
-  }
-)
-
-// --- Watch channelId to load data or reset ---
+const auth = useAdminAuthStore()
+const loadedId = ref<number | null>(null)
+const saving = ref(false)
+let detailVersion = 0
+const channelReady = computed(() => props.modelValue && !applyingChannelData.value &&
+  loadedId.value === props.channelId && auth.hasPermission(
+    props.channelId === null ? 'POST:/admin/payment-channels' : 'PUT:/admin/payment-channels/:id'
+  ))
 
 watch(
-  () => props.channelId,
-  async (id) => {
-    error.value = ''
-    wechatPublicKeyTestResult.value = null
-    showAdvanced.value = false
-    if (id === null) {
-      // Create mode: reset form
-      resetFormForCreate()
-    } else {
-      // Edit mode: fetch channel details
+  [() => props.modelValue, () => props.channelId],
+  async ([open, id]) => {
+    const version = ++detailVersion
+    loadedId.value = null
+    testingWechatPublicKey.value = false
+    applyingChannelData.value = false
+    if (!open) return
+    resetFormForCreate()
+    if (id !== null) {
       try {
         applyingChannelData.value = true
         const response = await adminAPI.getPaymentChannel(id)
+        if (version !== detailVersion || !props.modelValue || props.channelId !== id) return
         const channel = response.data.data
+        if (channel?.id !== id) throw new Error(t('admin.paymentChannels.errors.fetchFailed'))
         form.name = channel.name
         form.icon = channel.icon || ''
         form.provider_type = channel.provider_type
@@ -1076,9 +1075,14 @@ watch(
         } else {
           resetAllConfigs()
         }
+        await nextTick()
+        if (version !== detailVersion) return
+        loadedId.value = id
       } catch (err: any) {
+        if (version !== detailVersion) return
         error.value = err?.message || t('admin.paymentChannels.errors.fetchFailed')
       } finally {
+        if (version !== detailVersion) return
         applyingChannelData.value = false
         const allowed = interactionModeOptions.value.map((item) => item.value)
         if (!allowed.includes(form.interaction_mode)) {
@@ -1086,13 +1090,15 @@ watch(
         }
       }
     }
-  }
+  },
+  { immediate: true }
 )
 
 // --- Submit ---
 
 const handleWechatPublicKeyTest = async () => {
-  if (!props.channelId || testingWechatPublicKey.value) {
+  const version = detailVersion
+  if (!channelReady.value || !props.channelId || testingWechatPublicKey.value) {
     return
   }
   error.value = ''
@@ -1100,15 +1106,18 @@ const handleWechatPublicKeyTest = async () => {
   testingWechatPublicKey.value = true
   try {
     const response = await adminAPI.testWechatPayPublicKey(props.channelId)
+    if (version !== detailVersion) return
     wechatPublicKeyTestResult.value = response.data.data as AdminGatewaySecurityTestResult
   } catch (err: any) {
-    error.value = err?.message || t('admin.paymentChannels.modal.wechatPublicKeyTestFailed')
+    if (version === detailVersion) error.value = err?.message || t('admin.paymentChannels.modal.wechatPublicKeyTestFailed')
   } finally {
-    testingWechatPublicKey.value = false
+    if (version === detailVersion) testingWechatPublicKey.value = false
   }
 }
 
 const handleSubmit = async () => {
+  if (saving.value || !channelReady.value) return
+  const version = detailVersion
   error.value = ''
   let configJson: Record<string, unknown> = {}
   let explicitlyNullConfigKeys: string[] = []
@@ -1244,16 +1253,24 @@ const handleSubmit = async () => {
     sort_order: form.sort_order,
   }
 
-  if (isEditing.value && props.channelId) {
-    await adminAPI.updatePaymentChannel(props.channelId, payload)
-  } else {
-    await adminAPI.createPaymentChannel(payload)
+  saving.value = true
+  try {
+    if (props.channelId !== null) {
+      await adminAPI.updatePaymentChannel(props.channelId, payload)
+    } else {
+      await adminAPI.createPaymentChannel(payload)
+    }
+    if (version === detailVersion) closeModal()
+    emit('success')
+  } catch (err: any) {
+    if (version === detailVersion) error.value = err?.message || ''
+  } finally {
+    saving.value = false
   }
-  emit('update:modelValue', false)
-  emit('success')
 }
 
 const closeModal = () => {
+  ++detailVersion
   emit('update:modelValue', false)
 }
 </script>
@@ -1264,7 +1281,7 @@ const closeModal = () => {
       <DialogHeader>
         <DialogTitle>{{ isEditing ? t('admin.paymentChannels.modal.editTitle') : t('admin.paymentChannels.modal.createTitle') }}</DialogTitle>
       </DialogHeader>
-      <form class="space-y-4" @submit.prevent="handleSubmit">
+      <form :inert="applyingChannelData" class="space-y-4" @submit.prevent="handleSubmit">
         <div class="grid grid-cols-1 gap-4 md:grid-cols-2 [&>*]:min-w-0">
           <div class="min-w-0">
             <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.name') }}</label>
@@ -1630,7 +1647,7 @@ const closeModal = () => {
                 type="button"
                 variant="outline"
                 class="w-full shrink-0 sm:w-auto"
-                :disabled="!isEditing || wechatConfig.verification_mode === 'platform_certificate' || testingWechatPublicKey"
+                :disabled="!channelReady || !auth.hasPermission('POST:/admin/payment-channels/:id/wechatpay-public-key-test') || !isEditing || wechatConfig.verification_mode === 'platform_certificate' || testingWechatPublicKey"
                 @click="handleWechatPublicKeyTest"
               >
                 {{ testingWechatPublicKey ? t('admin.paymentChannels.modal.wechatPublicKeyTesting') : t('admin.paymentChannels.modal.wechatPublicKeyTest') }}
@@ -1952,7 +1969,7 @@ const closeModal = () => {
 
         <div class="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
           <Button class="w-full sm:w-auto" type="button" variant="outline" @click="closeModal">{{ t('admin.common.cancel') }}</Button>
-          <Button class="w-full sm:w-auto" type="submit">{{ t('admin.common.save') }}</Button>
+          <Button class="w-full sm:w-auto" type="submit" :disabled="!channelReady || saving">{{ t('admin.common.save') }}</Button>
         </div>
       </form>
     </DialogScrollContent>

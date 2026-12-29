@@ -1,23 +1,13 @@
 package application
 
 import (
-	"crypto/sha256"
 	"fmt"
-	"net"
 	"sort"
-	"strings"
-	"sync"
 
 	"github.com/dujiao-next/internal/logger"
 	orderriskcontract "github.com/dujiao-next/internal/modules/orderrisk/contract"
 	settingssecurity "github.com/dujiao-next/internal/modules/settings/schema/security"
 )
-
-type parsedIPBlacklist struct {
-	exactIPs map[string]struct{}
-	cidrs    []*net.IPNet
-	hash     string
-}
 
 // Options 声明订单风控应用服务的全部端口。
 type Options struct {
@@ -25,13 +15,10 @@ type Options struct {
 	RateLimiter orderriskcontract.RateLimiter
 }
 
-// Service 编排身份分流、黑名单、商品数量、待支付库存配额和下单频率检查。
+// Service 编排身份分流、商品数量、待支付库存配额和下单频率检查。
 type Service struct {
 	settings    orderriskcontract.SettingReader
 	rateLimiter orderriskcontract.RateLimiter
-
-	mu              sync.RWMutex
-	cachedBlacklist *parsedIPBlacklist
 }
 
 var _ orderriskcontract.Controller = (*Service)(nil)
@@ -62,9 +49,6 @@ func (s *Service) CheckOrderAllowed(input orderriskcontract.CheckInput) (orderri
 		return result, nil
 	}
 
-	if !input.SkipIPCheck && input.ClientIP != "" && len(cfg.Common.IPBlacklist) > 0 && s.isIPInBlacklist(input.ClientIP, cfg.Common.IPBlacklist) {
-		return result, orderriskcontract.ErrIPBlacklisted
-	}
 	if input.IsGuest {
 		return s.checkGuestOrder(input, result, cfg)
 	}
@@ -247,62 +231,4 @@ func checkMemberPendingOrder(input orderriskcontract.CheckInput, policy settings
 		}
 	}
 	return nil
-}
-
-func (s *Service) getOrBuildBlacklist(blacklist []string) *parsedIPBlacklist {
-	hash := hashBlacklist(blacklist)
-	s.mu.RLock()
-	if s.cachedBlacklist != nil && s.cachedBlacklist.hash == hash {
-		cached := s.cachedBlacklist
-		s.mu.RUnlock()
-		return cached
-	}
-	s.mu.RUnlock()
-
-	parsed := &parsedIPBlacklist{exactIPs: make(map[string]struct{}, len(blacklist)), hash: hash}
-	for _, entry := range blacklist {
-		if strings.Contains(entry, "/") {
-			_, cidr, err := net.ParseCIDR(entry)
-			if err == nil {
-				parsed.cidrs = append(parsed.cidrs, cidr)
-			}
-			continue
-		}
-		if ip := net.ParseIP(entry); ip != nil {
-			parsed.exactIPs[ip.String()] = struct{}{}
-		}
-	}
-
-	s.mu.Lock()
-	if s.cachedBlacklist == nil || s.cachedBlacklist.hash != hash {
-		s.cachedBlacklist = parsed
-	}
-	s.mu.Unlock()
-	return parsed
-}
-
-func hashBlacklist(list []string) string {
-	hash := sha256.New()
-	for _, value := range list {
-		_, _ = hash.Write([]byte(value))
-		_, _ = hash.Write([]byte{0})
-	}
-	return fmt.Sprintf("%x", hash.Sum(nil))
-}
-
-func (s *Service) isIPInBlacklist(clientIP string, blacklist []string) bool {
-	ip := net.ParseIP(strings.TrimSpace(clientIP))
-	if ip == nil {
-		return false
-	}
-	parsed := s.getOrBuildBlacklist(blacklist)
-	if _, exists := parsed.exactIPs[ip.String()]; exists {
-		return true
-	}
-	for _, cidr := range parsed.cidrs {
-		if cidr.Contains(ip) {
-			return true
-		}
-	}
-	return false
 }

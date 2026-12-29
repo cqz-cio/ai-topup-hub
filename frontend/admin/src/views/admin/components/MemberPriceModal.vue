@@ -101,7 +101,7 @@ async function save() {
         <section class="rounded-lg border border-border p-4">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <h4 class="font-medium">{{ t('admin.memberPrices.retail') }}</h4>
-            <Button type="button" variant="outline" size="sm" :disabled="saving" @click="emit('editProduct', product.id)">{{ t('admin.memberPrices.editRetail') }}</Button>
+            <Button type="button" variant="outline" size="sm" :disabled="saving || !auth.hasPermission('PUT:/admin/products/:id')" @click="emit('editProduct', product.id)">{{ t('admin.memberPrices.editRetail') }}</Button>
           </div>
           <dl class="mt-3 space-y-2 text-sm">
             <div v-for="scope in (skus.length ? scopes.slice(1) : scopes.slice(0, 1))" :key="scope.id" class="flex justify-between gap-4">
