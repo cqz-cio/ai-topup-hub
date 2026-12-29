@@ -2,6 +2,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useUserAuthStore } from '../stores/userAuth'
 import { useI18n } from 'vue-i18n'
+import { observeXRegistration } from '../utils/xChannel'
 import { debounceAsync } from '../utils/debounce'
 import { useAppStore } from '../stores/app'
 import type { CaptchaPayload } from '../api'
@@ -233,13 +234,16 @@ export function useRegister() {
   const handleSendCode = debounceAsync(performSendCode, 200)
   const handleRegister = debounceAsync(performRegister, 200)
 
+  let stopObserving: (() => void) | undefined
   onBeforeUnmount(() => {
+    stopObserving?.()
     if (timer) clearInterval(timer)
     handleSendCode.cancel()
     handleRegister.cancel()
   })
 
   onMounted(async () => {
+    stopObserving = observeXRegistration()
     await appStore.loadConfig(true)
   })
 

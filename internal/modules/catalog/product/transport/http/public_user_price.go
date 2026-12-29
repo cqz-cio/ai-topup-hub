@@ -6,6 +6,7 @@ import (
 	productdomain "github.com/dujiao-next/internal/modules/catalog/product/domain"
 	productpresenter "github.com/dujiao-next/internal/modules/catalog/product/transport/presenter"
 	memberleveldomain "github.com/dujiao-next/internal/modules/memberlevel/domain"
+	xchannel "github.com/dujiao-next/internal/modules/xchannel/transport/http"
 	"github.com/dujiao-next/internal/platform/http/ginutil"
 	"github.com/dujiao-next/internal/platform/http/response"
 	"github.com/dujiao-next/internal/shared/money"
@@ -157,6 +158,7 @@ func (h *PublicHandler) serveXCatalog(c *gin.Context, detail bool) bool {
 	}
 	result[0].RelatedPosts, _ = h.loadRelatedPostCards(c.Request.Context(), result[0].ID)
 	response.Success(c, result[0])
+	xchannel.ProductViewed(c, uid)
 	return true
 }
 

@@ -25,6 +25,7 @@ import (
 	resellertransport "github.com/dujiao-next/internal/modules/reseller/transport/http/user"
 	publicconfigtransport "github.com/dujiao-next/internal/modules/settings/transport/http/public"
 	wallettransport "github.com/dujiao-next/internal/modules/wallet/transport/http"
+	xchannel "github.com/dujiao-next/internal/modules/xchannel/transport/http"
 	"github.com/dujiao-next/internal/platform/http/ginutil"
 	"github.com/dujiao-next/internal/platform/http/response"
 	"time"
@@ -92,6 +93,7 @@ func registerStorefrontRoutes(
 
 	// 公开接口
 	public := storefront.Group("/public")
+	public.POST("/x-channel/arrival", xchannel.Arrive)
 	{
 		publicconfigtransport.RegisterPublicRoutes(public, publicConfigHandler)
 		producthttp.RegisterPublicRoutes(public.Group("", middleware.OptionalUserJWTAuthMiddleware(cfg.UserJWT.SecretKey, c.UserStore)), publicCatalogHandler)

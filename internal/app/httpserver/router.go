@@ -52,6 +52,7 @@ import (
 	sitemapbrand "github.com/dujiao-next/internal/modules/sitemap/infrastructure/settingsbrand"
 	sitemaptransport "github.com/dujiao-next/internal/modules/sitemap/transport/http"
 	telegramchanneltransport "github.com/dujiao-next/internal/modules/telegram/channelbot/transport/http"
+	xchannel "github.com/dujiao-next/internal/modules/xchannel/transport/http"
 	"github.com/dujiao-next/internal/web"
 
 	"github.com/gin-gonic/gin"
@@ -245,6 +246,7 @@ func SetupRouter(cfg *config.Config, c *container.Container) *gin.Engine {
 	r.Use(middleware.RecoveryMiddleware())
 	r.Use(middleware.LoggerMiddleware(log))
 	r.Use(middleware.CORSMiddleware(cfg.CORS))
+	xchannel.Install(r)
 	r.Use(middleware.CallbackRouteMiddleware(c.SettingService, paymentCallbackHandler, paymentWebhookHandler, upstreamHandler, middleware.RateLimitMiddleware(redisClient, callbackRule, middleware.KeyByIP)))
 	publicpagewiring.New(c, publicCatalogHandler, publicContentHandler).Register(
 		r.Group("", middleware.ConcurrencyLimit(64), middleware.ResellerTenantMiddleware(c.ResellerDomainResolver)), web.UserFS(),

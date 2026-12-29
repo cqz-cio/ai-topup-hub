@@ -20,6 +20,12 @@ const routes = [
         component: () => import('@/views/Dashboard.vue'),
       },
       {
+        path: 'channel-traffic',
+        name: 'channel-traffic',
+        component: () => import('@/views/admin/ChannelTraffic.vue'),
+        meta: { permission: 'GET:/admin/dashboard/overview' },
+      },
+      {
         path: 'forbidden',
         name: 'forbidden',
         component: () => import('@/views/Forbidden.vue'),
