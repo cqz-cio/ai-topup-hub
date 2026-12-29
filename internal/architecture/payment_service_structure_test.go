@@ -42,7 +42,7 @@ func TestPaymentServiceImplementationIsSplitByResponsibility(t *testing.T) {
 			"validateProductPaymentChannel", "validateWalletRechargeChannel",
 			"GetAllowedChannelsForProducts", "GetWalletRechargeChannels", "GetAllowedChannelIDsForOrder",
 			"GetAvailableChannels", "matchesChannelAmount", "matchesChannelRole",
-			"matchesChannelMemberLevel", "matchesChannelPaymentType",
+			"matchesChannelMemberLevel", "matchesChannelPaymentType", "waiveXAlipayFee",
 			"validateOrderChannelEligibility", "validateWalletChannelEligibility",
 		},
 	}
