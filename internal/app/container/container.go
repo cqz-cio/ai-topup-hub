@@ -87,13 +87,14 @@ import (
 
 // Container 声明应用运行期共享的依赖表面；具体构造过程按职责拆分在同包装配文件中。
 type Container struct {
-	AutoRechargeService *autorechargeapp.Service
-	BSCUSDTService      *bscusdt.Service
-	PlasmaUSDTService   *bscusdt.Service
-	TronUSDTService     *bscusdt.Service
-	Config              *config.Config
-	RuntimeMode         string
-	QueueClient         *queue.Client
+	MemberRewardsEnabled func() bool
+	AutoRechargeService  *autorechargeapp.Service
+	BSCUSDTService       *bscusdt.Service
+	PlasmaUSDTService    *bscusdt.Service
+	TronUSDTService      *bscusdt.Service
+	Config               *config.Config
+	RuntimeMode          string
+	QueueClient          *queue.Client
 
 	// Repositories
 	AdminStore             admincontract.Store

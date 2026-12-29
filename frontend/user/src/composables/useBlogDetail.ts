@@ -1,4 +1,5 @@
-import { ref, onMounted, onUnmounted, computed } from 'vue'
+import { ref, onMounted, onUnmounted, computed, watch } from 'vue'
+import { usePricingScope } from '../stores/pricingScope'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '../stores/app'
@@ -86,17 +87,21 @@ export function useBlogDetail() {
     return post.value.type === 'notice' ? t('blogDetail.backToNotice') : t('blogDetail.backToBlog')
   })
 
+  const pricing = usePricingScope()
+  let revision = 0
   const loadPost = async () => {
+    const current = ++revision
     loading.value = true
     try {
       const slug = route.params.slug as string
       const response = await postAPI.detail(slug)
-      post.value = response.data.data || null
+      if (current === revision) post.value = response.data.data || null
     } catch (error) {
+      if (current !== revision) return
       console.error('Failed to load post:', error)
       post.value = null
     } finally {
-      loading.value = false
+      if (current === revision) loading.value = false
     }
   }
 
@@ -106,7 +111,12 @@ export function useBlogDetail() {
     loadPost()
   })
 
+  watch(() => pricing.xPricingOwner, () => {
+    post.value = null
+    void loadPost()
+  })
   onUnmounted(() => {
+    revision++
     debouncedLoadPost.cancel()
   })
 

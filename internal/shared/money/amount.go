@@ -67,3 +67,10 @@ func (m *Amount) Scan(value any) error {
 func (m Amount) String() string {
 	return m.Decimal.Round(2).StringFixed(2)
 }
+
+// SupplierCost keeps private settlement costs out of the serialized SKU.
+type SupplierCost struct {
+	SupplierUnitCost Amount          `gorm:"type:decimal(20,2);not null;default:0" json:"-"`
+	SupplierCurrency string          `gorm:"type:varchar(10);not null;default:''" json:"-"`
+	SupplierCNYRate  decimal.Decimal `gorm:"column:supplier_cny_rate;type:decimal(20,8);not null;default:0" json:"-"`
+}

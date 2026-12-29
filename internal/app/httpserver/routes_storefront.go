@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"context"
 	"github.com/dujiao-next/internal/app/container"
 	"github.com/dujiao-next/internal/app/httpserver/middleware"
 	affiliatebootstrap "github.com/dujiao-next/internal/bootstrap/affiliate"
@@ -14,6 +15,7 @@ import (
 	categoryhttp "github.com/dujiao-next/internal/modules/catalog/category/transport/http"
 	producthttp "github.com/dujiao-next/internal/modules/catalog/product/transport/http"
 	contenttransport "github.com/dujiao-next/internal/modules/content/transport/http"
+	d "github.com/dujiao-next/internal/modules/coupon/domain"
 	giftcardtransport "github.com/dujiao-next/internal/modules/giftcard/transport/http"
 	userauthtransport "github.com/dujiao-next/internal/modules/identity/userauth/transport/http"
 	memberleveltransport "github.com/dujiao-next/internal/modules/memberlevel/transport/http"
@@ -23,6 +25,9 @@ import (
 	resellertransport "github.com/dujiao-next/internal/modules/reseller/transport/http/user"
 	publicconfigtransport "github.com/dujiao-next/internal/modules/settings/transport/http/public"
 	wallettransport "github.com/dujiao-next/internal/modules/wallet/transport/http"
+	"github.com/dujiao-next/internal/platform/http/ginutil"
+	"github.com/dujiao-next/internal/platform/http/response"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
@@ -91,6 +96,7 @@ func registerStorefrontRoutes(
 		publicconfigtransport.RegisterPublicRoutes(public, publicConfigHandler)
 		producthttp.RegisterPublicRoutes(public.Group("", middleware.OptionalUserJWTAuthMiddleware(cfg.UserJWT.SecretKey, c.UserStore)), publicCatalogHandler)
 		categoryhttp.RegisterPublicRoutes(public, publicCategoryHandler)
+		publicContentHandler = publicContentHandler.WithXCatalog(c.MemberLevelService.XCatalogForUser, middleware.OptionalUserJWTAuthMiddleware(cfg.UserJWT.SecretKey, c.UserStore))
 		contenttransport.RegisterPublicRoutes(public, publicContentHandler)
 		captchatransport.RegisterPublicRoutes(public.Group("", middleware.RateLimitMiddleware(redisClient, rule("captcha", protection.CaptchaPerMinute), middleware.KeyByIP)), captchatransport.NewPublicHandler(c.CaptchaService))
 		affiliatetransport.RegisterPublicRoutes(public, affiliateHandler)
@@ -149,6 +155,7 @@ func registerStorefrontRoutes(
 	user.Use(middleware.UserJWTAuthMiddleware(cfg.UserJWT.SecretKey, c.UserStore))
 	user.Use(middleware.MutationsOnly(middleware.RateLimitMiddleware(redisClient, rule("user-write", protection.MutationPerMinute), middleware.KeyByUserID)))
 	if c.AutoRechargeService != nil {
+		user.GET("/me/rewards", memberRewardProgress(c.CouponRepo, c.MemberRewardsEnabled))
 		rechargehttp.RegisterUserRoutes(user, rechargehttp.New(c.AutoRechargeService))
 	}
 	{
@@ -196,4 +203,28 @@ func registerPaymentCallbackRoutes(apiV1 *gin.RouterGroup, callbackHandler *paym
 	callbacks := apiV1.Group("", middleware.ConcurrencyLimit(16), middleware.RateLimitMiddleware(redisClient, callbackRule, middleware.KeyByIP), middleware.BodyLimit(4<<20))
 	paymentcallbacktransport.RegisterRoutes(callbacks, callbackHandler)
 	paymenttransport.RegisterWebhookRoutes(callbacks, webhookHandler)
+}
+
+type rewardProgressReader interface {
+	RewardProgress(context.Context, uint, time.Time) (d.RewardProgress, error)
+}
+
+func memberRewardProgress(reader rewardProgressReader, enabled func() bool) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Header("Cache-Control", "private, no-store")
+		id, ok := ginutil.GetUserID(c)
+		if !ok || id == 0 {
+			return
+		}
+		if enabled == nil || !enabled() {
+			response.Success(c, d.RewardProgress{})
+			return
+		}
+		data, err := reader.RewardProgress(c.Request.Context(), id, time.Now())
+		if err != nil {
+			response.Error(c, response.CodeInternal, "暂时无法获取回购进度，请稍后重试")
+			return
+		}
+		response.Success(c, data)
+	}
 }

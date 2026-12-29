@@ -86,6 +86,7 @@
           </Alert>
 
           <template v-if="currentSection === 'overview'">
+            <RewardProgress />
             <!-- 数据一览 -->
             <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
               <StatCard
@@ -278,6 +279,7 @@
 </template>
 
 <script setup lang="ts">
+import RewardProgress from '@/components/RewardProgress'
 import { useI18n } from 'vue-i18n'
 import { Crown, ShoppingBag, ShieldCheck, Tag } from 'lucide-vue-next'
 import { getImageUrl } from '../utils/image'

@@ -1369,6 +1369,14 @@
     }
   },
   "cart": {
+    "accountPrice": "Your account prices apply. Check the total at checkout before paying.",
+    "checkingPrice": "Checking prices…",
+    "accountRetry": "Unable to verify prices. Please try again.",
+    "accountBlocked": "Checkout is paused because an item is unavailable.",
+    "paused": "Checkout paused",
+    "removeFirst": "Remove this item to continue.",
+    "recheck": "Check prices again",
+    "accountUnavailable": "This item is currently unavailable.",
     "title": "Cart",
     "subtitle": "Review items before checkout",
     "empty": "Your cart is empty",

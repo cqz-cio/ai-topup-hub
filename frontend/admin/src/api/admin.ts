@@ -433,6 +433,9 @@ export const adminAPI = {
   getUsers: (params?: Record<string, unknown>) => api.get('/admin/users', { params }),
   getUserLoginLogs: (params?: Record<string, unknown>) => api.get('/admin/user-login-logs', { params }),
   getUser: (id: number) => api.get(`/admin/users/${id}`),
+  getXPrices: () => api.get('/admin/x-prices'),
+  updateXPrices: (changes: Array<{ product_id: number; sku_id: number; before: string; after: string }>) =>
+    api.put('/admin/x-prices', { changes }),
   getUserPrices: (id: number) => api.get(`/admin/users/${id}/prices`),
   setUserPrices: (id: number, data: { prices: Array<{ product_id: number; sku_id: number; price_amount: string }> }) => api.put(`/admin/users/${id}/prices`, data),
   getUserWallet: (id: number) => api.get(`/admin/users/${id}/wallet`),

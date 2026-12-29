@@ -31,7 +31,7 @@ func TestPaymentServiceImplementationIsSplitByResponsibility(t *testing.T) {
 			"tenantReturnPath", "resolveTokenPayOrderUserKey",
 		},
 		"payment_service_rules.go": {
-			"normalizeOrderAmount", "calculatePaymentAmounts", "calculateChannelPaymentAmounts", "paymentCustomerFeeEnabled", "paymentCoveredOrderAmount", "paymentExchangeRate", "pickFirstNonEmpty",
+			"normalizeOrderAmount", "calculatePaymentAmounts", "OrderMerchantFees", "calculateChannelPaymentAmounts", "paymentCustomerFeeEnabled", "paymentCoveredOrderAmount", "paymentExchangeRate", "pickFirstNonEmpty",
 			"shouldMarkFulfilling", "shouldUseCNYPaymentCurrency", "validatePaymentAmountForChannel",
 			"validatePaymentCurrencyForChannel", "resolveExpireMinutes", "normalizePaymentStatus",
 			"isPaymentStatusValid", "shouldAutoFulfill", "isOrderFullyAutoFulfill",

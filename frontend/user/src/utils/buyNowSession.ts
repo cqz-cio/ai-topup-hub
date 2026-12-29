@@ -29,7 +29,7 @@ function selectedItem(value: unknown): CartItem | null {
   const target = item as unknown as Record<string, unknown>
   for (const key of ['skuId', 'skuManualStockTotal', 'skuManualStockLocked', 'skuManualStockSold',
     'skuAutoStockAvailable', 'skuUpstreamStock', 'skuStockRangeMin', 'skuStockRangeMax',
-    'pricingUserId', 'memberLevelId', 'minPurchaseQuantity', 'maxPurchaseQuantity']) {
+    'pricingUserId', 'xPricingOwner', 'memberLevelId', 'minPurchaseQuantity', 'maxPurchaseQuantity']) {
     if (typeof row[key] === 'number' && Number.isFinite(row[key])) target[key] = row[key]
   }
   for (const key of ['skuCode', 'skuStockStatus', 'skuStockDisplayMode', 'skuStockDisplay',

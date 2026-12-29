@@ -2,8 +2,14 @@ package contenthttp
 
 import (
 	"context"
+	"encoding/json"
+	"github.com/dujiao-next/internal/constants"
+	memberleveldomain "github.com/dujiao-next/internal/modules/memberlevel/domain"
+	"github.com/dujiao-next/internal/shared/money"
+	"github.com/shopspring/decimal"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	contentapp "github.com/dujiao-next/internal/modules/content/application"
@@ -103,4 +109,60 @@ func (s *adminMediaUseCasesStub) Rename(context.Context, uint, string) error { r
 func (s *adminMediaUseCasesStub) Delete(context.Context, uint) error         { return nil }
 func (s *adminMediaUseCasesStub) BatchDelete(context.Context, []uint) (int, []uint) {
 	return 0, []uint{}
+}
+
+type productCardPosts struct{ publicPostQueriesStub }
+
+func (productCardPosts) GetPublicBySlug(context.Context, string) (*contentdomain.Post, error) {
+	return &contentdomain.Post{ID: 1, Type: constants.PostTypeBlog, Slug: "guide"}, nil
+}
+
+func (productCardPosts) ListRelatedProducts(context.Context, uint) ([]contentcontract.RelatedProduct, error) {
+	return []contentcontract.RelatedProduct{
+		{ID: 1, IsActive: true, Slug: "plus", PriceAmount: money.FromDecimal(decimal.NewFromInt(130))},
+		{ID: 2, IsActive: true, Slug: "pro", PriceAmount: money.FromDecimal(decimal.NewFromInt(700))},
+	}, nil
+}
+
+func TestXArticleCardsUseTheSamePriceBookAsProducts(t *testing.T) {
+	h := NewPublicHandler(&productCardPosts{}, nil, nil).WithXCatalog(func(uid uint) (memberleveldomain.XCatalog, error) {
+		return memberleveldomain.XCatalog{1: {{ProductID: 1, SKUID: 11, PriceAmount: money.FromDecimal(decimal.NewFromInt(149))}}}, nil
+	}, func(c *gin.Context) {
+		if c.GetHeader("Authorization") != "" {
+			c.Set("user_id", uint(1))
+		}
+		c.Next()
+	})
+	router := gin.New()
+	RegisterPublicRoutes(router, h)
+	for _, x := range []bool{false, true, false} {
+		req := httptest.NewRequest(http.MethodGet, "/posts/guide", nil)
+		if x {
+			req.Header.Set("Authorization", "Bearer fixture")
+		}
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, req)
+		if !strings.Contains(res.Header().Get("Cache-Control"), "no-store") || res.Header().Get("Vary") != "Authorization" {
+			t.Fatal("article cards can be cached across accounts")
+		}
+		var payload struct {
+			Data struct {
+				Cards []struct {
+					ID    uint
+					Price money.Amount `json:"price_amount"`
+				} `json:"related_products"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(res.Body.Bytes(), &payload); err != nil {
+			t.Fatal(err)
+		}
+		cards := payload.Data.Cards
+		count, amount := 2, int64(130)
+		if x {
+			count, amount = 1, 149
+		}
+		if len(cards) != count || cards[0].ID != 1 || !cards[0].Price.Decimal.Equal(decimal.NewFromInt(amount)) {
+			t.Fatalf("X=%t, unexpected article recommendations %s", x, res.Body.String())
+		}
+	}
 }

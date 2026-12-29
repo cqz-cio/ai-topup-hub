@@ -3,6 +3,11 @@ package integrationtest
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	catalog "github.com/dujiao-next/internal/bootstrap/catalogproduct"
+	categorydomain "github.com/dujiao-next/internal/modules/catalog/category/domain"
+	productapp "github.com/dujiao-next/internal/modules/catalog/product/application"
+	productstore "github.com/dujiao-next/internal/modules/catalog/product/store/gormstore"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -235,4 +240,116 @@ func TestPublicCatalogPersonalPricesDoNotLeakOrStackDiscounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(a.ID, "20.00", false)
+}
+
+func TestXPriceAdminAndCatalogIsolation(t *testing.T) {
+	svc, db, domestic, _, p := userPriceFixture(t)
+	if err := db.AutoMigrate(&memberleveldomain.XPrice{}, &categorydomain.Category{}, &categorydomain.CategorySlugAlias{}, &productdomain.ProductSlugAlias{}); err != nil {
+		t.Fatal(err)
+	}
+	category := categorydomain.Category{Slug: "demo", NameJSON: jsonmap.JSON{"zh-CN": "测试商品"}, IsActive: true}
+	x := userdomain.User{Email: "x-demo@example.invalid", XPricing: true}
+	for _, v := range []any{&category, &x} {
+		if err := db.Create(v).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Model(&p).Update("category_id", category.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	hidden := productdomain.Product{TitleJSON: jsonmap.JSON{"zh-CN": "隐藏测试"}, Slug: "hidden", CategoryID: category.ID, IsActive: true, SortOrder: 100, FulfillmentType: "manual"}
+	if err := db.Create(&hidden).Error; err != nil {
+		t.Fatal(err)
+	}
+	h := catalog.NewPublicHTTP(catalog.PublicHTTPDependencies{
+		Products:     productapp.NewService(productapp.Options{Products: productstore.NewProductStore(db)}),
+		MemberLevels: svc, RelatedPosts: pricingPosts{},
+	})
+	router := gin.New()
+	uid := x.ID
+	router.Use(func(c *gin.Context) { c.Set("user_id", uid); c.Next() })
+	producthttp.RegisterPublicRoutes(router, h)
+	memberlevelhttp.RegisterXPriceAdminRoutes(router.Group("/admin"), svc)
+	request := func(path, body string) string {
+		t.Helper()
+		method := "GET"
+		if body != "" {
+			method = "PUT"
+		}
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if strings.HasPrefix(path, "/products") && w.Header().Get("Cache-Control") != "private, no-store" {
+			t.Fatal("price cache not private")
+		}
+		return w.Body.String()
+	}
+	detail := "/products/" + p.Slug
+	if text := request(detail, ""); !strings.Contains(text, `"status_code":404`) {
+		t.Fatal("blank X product visible", text)
+	}
+	for _, bad := range []string{"0", "-1", "1.001", "1e5", " 5", "10000000000"} {
+		request("/admin/x-prices", fmt.Sprintf(`{"changes":[{"product_id":%d,"sku_id":0,"before":"","after":"%s"}]}`, p.ID, bad))
+	}
+	for _, bad := range []string{`{}`, `{"changes":[{}]}`, `{"changes":[{"product_id":1,"before":"","after":"12"}]}`} {
+		request("/admin/x-prices", bad)
+	}
+	if rows, err := svc.ListXPrices(); err != nil || len(rows) != 0 {
+		t.Fatal("invalid amounts accepted", rows, err)
+	}
+	sku := p.SKUs[1].ID
+	text := request("/admin/x-prices", fmt.Sprintf(`{"changes":[{"product_id":%d,"sku_id":%d,"before":"","after":"240.01"}]}`, p.ID, sku))
+	if !strings.Contains(text, `"saved":true`) {
+		t.Fatal(text)
+	}
+	if !strings.Contains(request("/admin/x-prices", ""), "240.01") {
+		t.Fatal("failed readback")
+	}
+	for _, path := range []string{detail, "/products?page_size=1", "/products?search=personal", "/products?category_id=" + strconv.Itoa(int(category.ID))} {
+		text := request(path, "")
+		if !strings.Contains(text, "240.01") || strings.Contains(text, "retail_price_amount") || strings.Contains(text, "100.00") || strings.Contains(text, "200.00") || strings.Contains(text, `"slug":"hidden"`) || strings.Contains(text, `"sku_code":"first"`) {
+			t.Fatalf("%s leak or missing product: %s", path, text)
+		}
+		if path != detail && !strings.Contains(text, `"total":1`) {
+			t.Fatal("pagination leak", text)
+		}
+	}
+	if text := request("/products/hidden", ""); !strings.Contains(text, `"status_code":404`) {
+		t.Fatal("hidden URL visible", text)
+	}
+	for _, id := range []uint{0, domestic.ID} {
+		uid = id
+		if text := request(detail+"?x_pricing=true&user_id="+strconv.Itoa(int(x.ID)), ""); strings.Contains(text, "240.01") || !strings.Contains(text, "100.00") {
+			t.Fatal("domestic changed", text)
+		}
+	}
+	uid = x.ID
+	change := func(sku uint, before, after string) memberlevelcontract.XPriceChange {
+		return memberlevelcontract.XPriceChange{ProductID: p.ID, SKUID: sku, Before: before, After: after}
+	}
+	if err := svc.UpdateXPrices([]memberlevelcontract.XPriceChange{change(0, "", "149.99"), change(999999, "", "1")}); err == nil {
+		t.Fatal("orphan SKU accepted")
+	}
+	if err := svc.UpdateXPrices([]memberlevelcontract.XPriceChange{change(0, "", "149.99")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.UpdateXPrices([]memberlevelcontract.XPriceChange{change(0, "149.99", "11"), change(sku, "2", "33")}); !errors.Is(err, memberlevelcontract.ErrXPriceChanged) {
+		t.Fatal("stale write accepted", err)
+	}
+	if text := request(detail, ""); !strings.Contains(text, "149.99") || !strings.Contains(text, "240.01") {
+		t.Fatal("fallback or rollback", text)
+	}
+	if err := svc.UpdateXPrices([]memberlevelcontract.XPriceChange{change(sku, "240.01", "")}); err != nil {
+		t.Fatal(err)
+	}
+	if text := request(detail, ""); !strings.Contains(text, "149.99") || strings.Contains(text, "240.01") {
+		t.Fatal("clear failed", text)
+	}
+	if err := db.Model(&category).Update("is_active", false).Error; err != nil {
+		t.Fatal(err)
+	}
+	if text := request(detail, ""); !strings.Contains(text, `"status_code":404`) {
+		t.Fatal("inactive category exposed", text)
+	}
 }

@@ -252,6 +252,14 @@ func (s *Service) checkRegistrationEmailDomain(email string) error {
 
 // Register 用户注册
 func (s *Service) Register(email, password, code string, agreementAccepted bool, emailVerificationEnabled bool) (*userdomain.User, string, time.Time, error) {
+	return s.register(email, password, code, agreementAccepted, emailVerificationEnabled, false)
+}
+
+func (s *Service) RegisterFromX(email, password, code string, agreementAccepted bool) (*userdomain.User, string, time.Time, error) {
+	return s.register(email, password, code, agreementAccepted, true, true)
+}
+
+func (s *Service) register(email, password, code string, agreementAccepted, emailVerificationEnabled, xEntry bool) (*userdomain.User, string, time.Time, error) {
 	if !agreementAccepted {
 		return nil, "", time.Time{}, ErrAgreementRequired
 	}
@@ -275,7 +283,7 @@ func (s *Service) Register(email, password, code string, agreementAccepted bool,
 	}
 
 	if emailVerificationEnabled {
-		if _, err := s.verifyCode(normalized, constants.VerifyPurposeRegister, code); err != nil {
+		if _, err := s.verifyCodeForEntry(normalized, constants.VerifyPurposeRegister, code, xEntry); err != nil {
 			return nil, "", time.Time{}, err
 		}
 	}
@@ -288,6 +296,7 @@ func (s *Service) Register(email, password, code string, agreementAccepted bool,
 	now := time.Now()
 	nickname := resolveNicknameFromEmail(normalized)
 	user := &userdomain.User{
+		XPricing:        xEntry,
 		Email:           normalized,
 		PasswordHash:    string(hashedPassword),
 		DisplayName:     nickname,
@@ -470,11 +479,15 @@ func (s *Service) CompleteLoginAfter2FA(userID uint, rememberMe bool) (*UserLogi
 }
 
 func (s *Service) verifyCode(email, purpose, code string) (*emailverificationdomain.Code, error) {
+	return s.verifyCodeForEntry(email, purpose, code, false)
+}
+
+func (s *Service) verifyCodeForEntry(email, purpose, code string, xEntry bool) (*emailverificationdomain.Code, error) {
 	record, err := s.codeRepo.GetLatest(email, purpose)
 	if err != nil {
 		return nil, err
 	}
-	if record == nil {
+	if record == nil || record.XRegistration != xEntry {
 		return nil, ErrVerifyCodeInvalid
 	}
 	if record.VerifiedAt != nil {
@@ -528,12 +541,13 @@ func (s *Service) sendVerifyCode(ctx context.Context, email, purpose, locale str
 	}
 
 	record := &emailverificationdomain.Code{
-		Email:     email,
-		Purpose:   strings.ToLower(purpose),
-		Code:      code,
-		ExpiresAt: now.Add(time.Duration(resolveExpireMinutes(s.cfg.Email.VerifyCode)) * time.Minute),
-		SentAt:    now,
-		CreatedAt: now,
+		XRegistration: purpose == constants.VerifyPurposeRegister && challenge.IsXRegistration(ctx),
+		Email:         email,
+		Purpose:       strings.ToLower(purpose),
+		Code:          code,
+		ExpiresAt:     now.Add(time.Duration(resolveExpireMinutes(s.cfg.Email.VerifyCode)) * time.Minute),
+		SentAt:        now,
+		CreatedAt:     now,
 	}
 	if err := s.reserveVerificationMail(ctx, email); err != nil {
 		return err

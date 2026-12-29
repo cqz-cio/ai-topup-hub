@@ -1369,6 +1369,14 @@
     }
   },
   "cart": {
+    "accountPrice": "按目前帳戶的價格結算，付款前請在結算頁核對金額。",
+    "checkingPrice": "正在核對價格…",
+    "accountRetry": "無法核對價格，請重試。",
+    "accountBlocked": "購物車中有暫時無法購買的商品，已暫停結算。",
+    "paused": "暫不可結算",
+    "removeFirst": "請移除失效商品後再結算。",
+    "recheck": "重新核對價格",
+    "accountUnavailable": "此商品目前無法購買",
     "title": "購物車",
     "subtitle": "確認商品後進入結算",
     "empty": "購物車為空",

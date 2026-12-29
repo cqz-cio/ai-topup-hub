@@ -1320,6 +1320,14 @@
     }
   },
   "cart": {
+    "accountPrice": "按当前账号的价格结算，付款前请在结算页核对金额。",
+    "checkingPrice": "正在核对价格…",
+    "accountRetry": "无法核对价格，请重试。",
+    "accountBlocked": "购物车中有暂不可购买的商品，已暂停结算。",
+    "paused": "暂不可结算",
+    "removeFirst": "请移除失效商品后再结算。",
+    "recheck": "重新核对价格",
+    "accountUnavailable": "此商品当前不可购买",
     "title": "购物车",
     "subtitle": "确认商品后进入结算",
     "empty": "购物车为空",

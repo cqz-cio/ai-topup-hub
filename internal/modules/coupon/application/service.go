@@ -34,7 +34,7 @@ func NewService(couponRepo couponcontract.Repository, usageRepo couponcontract.U
 // ApplyCoupon 计算优惠券折扣金额
 func (s *Service) ApplyCoupon(subtotal money.Amount, code string, userID uint, items []couponcontract.EligibilityItem, isGuest bool, memberLevelID uint) (money.Amount, *coupondomain.Coupon, error) {
 	trimmed := strings.TrimSpace(code)
-	if trimmed == "" {
+	if trimmed == "" || coupondomain.Reserved(trimmed) {
 		return money.Amount{}, nil, couponcontract.ErrInvalid
 	}
 

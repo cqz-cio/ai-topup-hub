@@ -170,8 +170,8 @@
         <RouterLink to="/auth/login" class="text-sm text-muted-foreground transition-colors hover:text-foreground">{{ t('auth.register.hasAccount') }}</RouterLink>
       </div>
     </div>
+    <VerificationCodeSentDialog v-model:open="codeSentDialogOpen" @closed="focusCodeInput" />
   </div>
-  <VerificationCodeSentDialog v-model:open="codeSentDialogOpen" @closed="focusCodeInput" />
 </template>
 
 <script setup lang="ts">

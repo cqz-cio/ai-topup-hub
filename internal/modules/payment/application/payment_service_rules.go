@@ -2,6 +2,7 @@ package application
 
 import (
 	"fmt"
+	promotiondomain "github.com/dujiao-next/internal/modules/promotion/domain"
 	"strings"
 
 	paymentdomain "github.com/dujiao-next/internal/modules/payment/domain"
@@ -263,4 +264,16 @@ func buildOrderSubject(order *orderdomain.Order) string {
 		return ""
 	}
 	return strings.TrimSpace(order.OrderNo)
+}
+
+// OrderMerchantFees projects order-channel costs for the existing reward policy.
+func OrderMerchantFees(channels []paymentdomain.PaymentChannel, fallback bool) []promotiondomain.MerchantFee {
+	var fees []promotiondomain.MerchantFee
+	for _, ch := range channels {
+		if !ch.IsActive || !matchesChannelPaymentType(ch, constants.PaymentTypeOrder) || paymentCustomerFeeEnabled(&ch, fallback) {
+			continue
+		}
+		fees = append(fees, promotiondomain.MerchantFee{ChannelID: ch.ID, Rate: ch.FeeRate.Decimal, Fixed: ch.FixedFee.Decimal})
+	}
+	return fees
 }

@@ -38,7 +38,17 @@ type PriceRepository interface {
 	DeleteByProduct(productID uint) error
 }
 
+type XPriceChange struct {
+	ProductID uint
+	SKUID     uint
+	Before    string
+	After     string
+}
+
 type UserPriceRepository interface {
+	ListXPrices() ([]memberleveldomain.XPrice, error)
+	ActiveXPrices(productID, skuID uint) ([]memberleveldomain.XPrice, error)
+	UpdateXPrices(changes []XPriceChange) error
 	ListByUser(userID uint) ([]memberleveldomain.UserPrice, error)
 	// Read SKU override and product fallback in the same database snapshot.
 	GetByUserProductSKU(userID, productID, skuID uint) (*memberleveldomain.UserPrice, error)

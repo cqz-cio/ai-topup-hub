@@ -81,6 +81,8 @@ func AutoMigrate() error {
 		&fulfillmentdomain.Fulfillment{},
 		&coupondomain.Coupon{},
 		&coupondomain.CouponUsage{},
+		&coupondomain.Reward{},
+		&coupondomain.RewardReminder{},
 		&promotiondomain.Promotion{},
 		&categorydomain.Category{},
 		&categorydomain.CategorySlugAlias{},
@@ -106,6 +108,7 @@ func AutoMigrate() error {
 		&memberleveldomain.MemberLevel{},
 		&memberleveldomain.MemberLevelPrice{},
 		&memberleveldomain.UserPrice{},
+		&memberleveldomain.XPrice{},
 		&contentdomain.Media{},
 	); err != nil {
 		return err

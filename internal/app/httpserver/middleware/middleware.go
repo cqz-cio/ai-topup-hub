@@ -123,10 +123,14 @@ func LoggerMiddleware(logger *zap.Logger) gin.HandlerFunc {
 		start := time.Now()
 		c.Next()
 
+		path := c.Request.URL.Path
+		if strings.HasPrefix(path, "/join/") {
+			path = "/join/[redacted]"
+		}
 		log := sugar.With(
 			"request_id", getRequestID(c),
 			"method", c.Request.Method,
-			"path", c.Request.URL.Path,
+			"path", path,
 			"status", c.Writer.Status(),
 			"latency_ms", time.Since(start).Milliseconds(),
 			"client_ip", c.ClientIP(),

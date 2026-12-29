@@ -21,7 +21,14 @@
             :key="cartItemKey(item)"
             class="rounded-2xl border bg-card text-card-foreground p-4 md:p-5"
           >
-            <div class="flex gap-4 md:gap-5">
+            <div v-if="itemPriceIssue(item)" class="flex w-full items-center justify-between gap-3" role="status">
+              <div>
+                <strong>{{ t(itemPriceIssue(item)) }}</strong>
+                <p v-if="itemPriceIssue(item) === 'cart.accountUnavailable'" class="mt-1 text-sm">{{ t('cart.removeFirst') }}</p>
+              </div>
+              <Button v-if="!checkingPrices" variant="ghost" @click="removeWithUndo(item)">{{ t('cart.remove') }}</Button>
+            </div>
+            <div v-else class="flex gap-4 md:gap-5">
               <div
                 class="h-20 w-20 flex-shrink-0 overflow-hidden rounded-xl border bg-muted transition-all duration-200 hover:-translate-y-0.5 hover:shadow-sm"
               >
@@ -126,15 +133,16 @@
             </div>
             <div class="flex items-center justify-between">
               <span>{{ t('cart.totalLabel') }}</span>
-              <span class="theme-price-sm text-foreground">{{ formatPrice(totalAmount, totalCurrency) }}</span>
+              <span class="theme-price-sm text-foreground">{{ blocked ? t('cart.paused') : formatPrice(totalAmount, totalCurrency) }}</span>
             </div>
             <div class="rounded-lg border bg-secondary p-3 text-xs text-muted-foreground">
-              {{ t('cart.disclaimer') }}
+              {{ cartDisclaimer }}
             </div>
           </div>
 
           <div class="mt-6 space-y-2">
-            <Button as-child size="lg" class="w-full font-semibold">
+            <Button v-if="blocked" :disabled="checkingPrices" variant="outline" class="w-full font-semibold" @click="refreshPricing">{{ t('cart.recheck') }}</Button>
+            <Button v-else as-child size="lg" class="w-full font-semibold">
               <router-link to="/checkout">
                 {{ t('cart.checkout') }}
               </router-link>
@@ -167,7 +175,7 @@ const { t } = useI18n()
 const {
   getLocalizedText, formatPrice, totalCurrency,
   cartItems, totalItems, totalAmount,
-  cartItemKey, cartItemImage, itemSkuDisplay, itemSubtotal, itemUnitPriceAmount, itemStockHint, quantityWarning,
+  blocked, checkingPrices, itemPriceIssue, refreshPricing, cartDisclaimer, cartItemKey, cartItemImage, itemSkuDisplay, itemSubtotal, itemUnitPriceAmount, itemStockHint, quantityWarning,
   itemPurchaseMin, itemMaxQuantity,
   removeWithUndo, updateQty, handleQtyChange,
 } = useCart()

@@ -760,6 +760,10 @@ func normalizeEmailSendError(err error) error {
 	if err == nil {
 		return nil
 	}
+	// A Gmail 550 5.4.5 "Daily user sending limit" is a sender quota.
+	if isSenderQuota(err) {
+		return err
+	}
 	if isEmailRecipientRejected(err) {
 		return notificationcontract.ErrEmailRecipientRejected
 	}

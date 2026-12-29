@@ -94,3 +94,50 @@ func (h *UserPriceAdminHandler) Replace(c *gin.Context) {
 	}
 	response.Success(c, gin.H{"saved": true})
 }
+
+type XPriceAdminService interface {
+	ListXPrices() ([]memberleveldomain.XPrice, error)
+	UpdateXPrices([]memberlevelcontract.XPriceChange) error
+}
+
+func RegisterXPriceAdminRoutes(admin gin.IRoutes, svc XPriceAdminService) {
+	admin.GET("/x-prices", func(c *gin.Context) {
+		c.Header("Cache-Control", "private, no-store")
+		rows, err := svc.ListXPrices()
+		if err != nil {
+			ginutil.RespondError(c, response.CodeInternal, "error.member_level_price_fetch_failed", err)
+			return
+		}
+		if rows == nil {
+			rows = []memberleveldomain.XPrice{}
+		}
+		response.Success(c, rows)
+	})
+	admin.PUT("/x-prices", func(c *gin.Context) {
+		var req struct {
+			Changes []struct {
+				ProductID uint    `json:"product_id" binding:"required"`
+				SKUID     *uint   `json:"sku_id" binding:"required"`
+				Before    *string `json:"before" binding:"required"`
+				After     *string `json:"after" binding:"required"`
+			} `json:"changes" binding:"required,min=1,max=5000,dive"`
+		}
+		if err := c.ShouldBindJSON(&req); err != nil {
+			ginutil.RespondBindError(c, err)
+			return
+		}
+		changes := make([]memberlevelcontract.XPriceChange, 0, len(req.Changes))
+		for _, row := range req.Changes {
+			changes = append(changes, memberlevelcontract.XPriceChange{ProductID: row.ProductID, SKUID: *row.SKUID, Before: *row.Before, After: *row.After})
+		}
+		if err := svc.UpdateXPrices(changes); err != nil {
+			if errors.Is(err, memberlevelcontract.ErrPriceInvalid) || errors.Is(err, memberlevelcontract.ErrXPriceChanged) {
+				ginutil.RespondError(c, response.CodeBadRequest, "error.bad_request", nil)
+			} else {
+				ginutil.RespondError(c, response.CodeInternal, "error.member_level_price_save_failed", err)
+			}
+			return
+		}
+		response.Success(c, gin.H{"saved": true})
+	})
+}

@@ -30,6 +30,7 @@ type UserLoginSettings interface {
 
 // UserLoginAuth 是注册/登录端点所需的认证端口。
 type UserLoginAuth interface {
+	RegisterFromX(email, password, code string, agreementAccepted bool) (*userdomain.User, string, time.Time, error)
 	Register(email, password, code string, agreementAccepted, emailVerificationEnabled bool) (*userdomain.User, string, time.Time, error)
 	LoginStep1(email, password string, rememberMe bool) (*AuthLoginResult, error)
 }
@@ -83,6 +84,14 @@ func (h *UserLoginHandler) recordLogin(c *gin.Context, email string, userID uint
 
 // UserRegister 用户注册。
 func (h *UserLoginHandler) UserRegister(c *gin.Context) {
+	h.register(c, false)
+}
+
+func (h *UserLoginHandler) registerX(c *gin.Context) {
+	h.register(c, true)
+}
+
+func (h *UserLoginHandler) register(c *gin.Context, xEntry bool) {
 	var req UserRegisterRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		ginutil.RespondBindError(c, err)
@@ -105,7 +114,20 @@ func (h *UserLoginHandler) UserRegister(c *gin.Context) {
 		return
 	}
 
-	user, token, expiresAt, err := h.auth.Register(req.Email, req.Password, req.Code, req.AgreementAccepted, emailVerificationEnabled)
+	var (
+		user      *userdomain.User
+		token     string
+		expiresAt time.Time
+	)
+	if xEntry {
+		if !emailVerificationEnabled {
+			ginutil.RespondError(c, response.CodeForbidden, "error.email_verification_disabled", nil)
+			return
+		}
+		user, token, expiresAt, err = h.auth.RegisterFromX(req.Email, req.Password, req.Code, req.AgreementAccepted)
+	} else {
+		user, token, expiresAt, err = h.auth.Register(req.Email, req.Password, req.Code, req.AgreementAccepted, emailVerificationEnabled)
+	}
 	if err != nil {
 		switch {
 		case errors.Is(err, ErrInvalidEmail):
@@ -130,6 +152,9 @@ func (h *UserLoginHandler) UserRegister(c *gin.Context) {
 		return
 	}
 
+	if xEntry {
+		setXEntryCookie(c, "", -1)
+	}
 	response.Success(c, gin.H{
 		"user":       userpresenter.NewUserAuthBriefResp(user),
 		"token":      token,

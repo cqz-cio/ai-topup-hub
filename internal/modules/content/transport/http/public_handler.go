@@ -10,6 +10,7 @@ import (
 	contentcontract "github.com/dujiao-next/internal/modules/content/contract"
 	contentdomain "github.com/dujiao-next/internal/modules/content/domain"
 	contentpresenter "github.com/dujiao-next/internal/modules/content/transport/presenter"
+	memberleveldomain "github.com/dujiao-next/internal/modules/memberlevel/domain"
 	"github.com/dujiao-next/internal/platform/http/ginutil"
 	"github.com/dujiao-next/internal/platform/http/response"
 	"github.com/gin-gonic/gin"
@@ -34,14 +35,23 @@ type PublicBannerQueries interface {
 
 // PublicHandler 处理 Content 公开 HTTP 接口，仅持有窄用例依赖。
 type PublicHandler struct {
-	posts      PublicPostQueries
-	categories PublicPostCategoryQueries
-	banners    PublicBannerQueries
+	optionalAuth gin.HandlerFunc
+	xCatalog     func(uint) (memberleveldomain.XCatalog, error)
+	posts        PublicPostQueries
+	categories   PublicPostCategoryQueries
+	banners      PublicBannerQueries
 }
 
 // NewPublicHandler 创建公开 Content Handler。
 func NewPublicHandler(posts PublicPostQueries, categories PublicPostCategoryQueries, banners PublicBannerQueries) *PublicHandler {
 	return &PublicHandler{posts: posts, categories: categories, banners: banners}
+}
+
+// A separate value keeps anonymous document rendering independent of user state.
+func (h PublicHandler) WithXCatalog(read func(uint) (memberleveldomain.XCatalog, error), auth gin.HandlerFunc) *PublicHandler {
+	h.optionalAuth = auth
+	h.xCatalog = read
+	return &h
 }
 
 // GetPosts 获取公开文章或公告列表。
@@ -83,6 +93,25 @@ func (h *PublicHandler) GetPostBySlug(c *gin.Context) {
 		return
 	}
 
+	c.Header("Cache-Control", "private, no-store")
+	c.Writer.Header().Add("Vary", "Authorization")
+	if uid := c.GetUint("user_id"); uid > 0 && h.xCatalog != nil && len(result.RelatedProducts) > 0 {
+		prices, err := h.xCatalog(uid)
+		if err != nil {
+			ginutil.RespondError(c, response.CodeInternal, "error.post_fetch_failed", err)
+			return
+		}
+		if prices != nil {
+			visible := make([]contentpresenter.RelatedProductCard, 0, len(result.RelatedProducts))
+			for _, card := range result.RelatedProducts {
+				if rows := prices[card.ID]; len(rows) > 0 {
+					card.PriceAmount = rows[0].PriceAmount
+					visible = append(visible, card)
+				}
+			}
+			result.RelatedProducts = visible
+		}
+	}
 	response.Success(c, result)
 }
 

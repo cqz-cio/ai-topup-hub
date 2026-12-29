@@ -44,6 +44,8 @@ type CartItemRequest struct {
 
 // GetCart 获取购物车。
 func (h *UserHandler) GetCart(c *gin.Context) {
+	c.Header("Cache-Control", "private, no-store")
+	c.Writer.Header().Add("Vary", "Authorization")
 	uid, ok := ginutil.GetUserID(c)
 	if !ok {
 		return
