@@ -9,6 +9,7 @@ import (
 	paymentcontract "github.com/dujiao-next/internal/modules/payment/contract"
 	paymentdomain "github.com/dujiao-next/internal/modules/payment/domain"
 	"github.com/dujiao-next/internal/shared/money"
+	"github.com/shopspring/decimal"
 )
 
 // computeProductChannelIntersection 计算多个商品允许支付渠道的交集
@@ -225,6 +226,9 @@ func (s *PaymentService) GetAvailableChannels(filter AvailablePaymentChannelFilt
 			!matchesChannelPaymentType(channel, filter.PaymentType) {
 			continue
 		}
+		if filter.User != nil && filter.User.ID != 0 {
+			waiveXAlipayFee(&channel, filter.User.XPricing, customerFeeEnabled)
+		}
 		item := map[string]interface{}{
 			"id": channel.ID, "name": channel.Name,
 			"provider_type": channel.ProviderType, "channel_type": channel.ChannelType,
@@ -330,4 +334,15 @@ func validateWalletChannelEligibility(channel paymentdomain.PaymentChannel, user
 		return ErrPaymentChannelNotAllowedForRecharge
 	}
 	return nil
+}
+
+// waiveXAlipayFee is only called on a private channel copy. Keep any merchant
+// cost when customers already pay no surcharge. Never infer X status from a URL.
+func waiveXAlipayFee(ch *paymentdomain.PaymentChannel, xPricing, customerFeeEnabled bool) bool {
+	if !xPricing || ch.ChannelType != constants.PaymentChannelTypeAlipay || !paymentCustomerFeeEnabled(ch, customerFeeEnabled) {
+		return false
+	}
+	ch.FeeRate = money.FromDecimal(decimal.Zero)
+	ch.FixedFee = money.FromDecimal(decimal.Zero)
+	return true
 }

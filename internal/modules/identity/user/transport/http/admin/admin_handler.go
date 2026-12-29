@@ -205,6 +205,7 @@ type UserCouponUsageItem struct {
 type AdminUserListItem struct {
 	userdomain.User
 	WalletBalance money.Amount `json:"wallet_balance"`
+	IsXCustomer   bool         `json:"is_x_customer"`
 }
 
 // AdminUserOAuthIdentityItem 管理端用户第三方身份项。
@@ -284,6 +285,7 @@ func (h *AdminHandler) GetAdminUsers(c *gin.Context) {
 		items = append(items, AdminUserListItem{
 			User:          user,
 			WalletBalance: balance,
+			IsXCustomer:   user.XPricing,
 		})
 	}
 

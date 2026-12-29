@@ -42,6 +42,13 @@ func (tx transaction) PaymentChannels() paymentcontract.ChannelStore {
 	return NewChannelStore(tx.db)
 }
 
+func (tx transaction) OrderAlipayPricing(userID uint) (paymentcontract.AlipayOrderPricing, error) {
+	var pricing paymentcontract.AlipayOrderPricing
+	err := tx.db.Table("users").Select("x_pricing").
+		Where("id = ? AND deleted_at IS NULL", userID).Take(&pricing).Error
+	return pricing, err
+}
+
 func (s *Store) WithinTransaction(fn func(paymentcontract.Transaction) error) error {
 	if s == nil || s.db == nil || fn == nil {
 		return nil

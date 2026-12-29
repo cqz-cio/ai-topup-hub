@@ -35,10 +35,16 @@ type ChannelStore interface {
 	List(filter ChannelListFilter) ([]paymentdomain.PaymentChannel, int64, error)
 }
 
+// AlipayOrderPricing holds just the payer fields read under the order lock.
+type AlipayOrderPricing struct {
+	XPricing bool
+}
+
 // Transaction 复用订单工作单元的全部领域端口，并追加支付聚合。
 // 应用层只接触端口，不感知 GORM 事务句柄。
 type Transaction interface {
 	ordercontract.Transaction
 	Payments() Store
 	PaymentChannels() ChannelStore
+	OrderAlipayPricing(userID uint) (AlipayOrderPricing, error)
 }

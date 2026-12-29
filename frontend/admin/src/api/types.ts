@@ -518,6 +518,7 @@ export interface AdminOrderRefund {
 // --- User ---
 export interface AdminUser {
   id: number
+  readonly is_x_customer?: boolean
   email: string
   display_name: string
   nickname?: string
