@@ -225,6 +225,9 @@ func (s *PaymentService) GetAvailableChannels(filter AvailablePaymentChannelFilt
 			!matchesChannelPaymentType(channel, filter.PaymentType) {
 			continue
 		}
+		if filter.User != nil && filter.User.ID != 0 {
+			waiveXAlipayFee(&channel, filter.User.XPricing, customerFeeEnabled)
+		}
 		item := map[string]interface{}{
 			"id": channel.ID, "name": channel.Name,
 			"provider_type": channel.ProviderType, "channel_type": channel.ChannelType,

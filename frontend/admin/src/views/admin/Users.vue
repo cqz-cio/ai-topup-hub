@@ -22,7 +22,12 @@ import { confirmAction } from '@/utils/confirm'
 import { useFormValidation, rules } from '@/composables/useFormValidation'
 import { ArrowDown, ArrowUp, ChevronsUpDown } from 'lucide-vue-next'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const xBadge = computed(() => {
+  if (locale.value === 'en-US') return { label: 'Customer', title: 'Registered via the X invite link' }
+  if (locale.value === 'zh-TW') return { label: '客戶', title: '透過 X 推廣連結註冊' }
+  return { label: '客户', title: '通过 X 推广链接注册' }
+})
 const loading = ref(true)
 const { refreshing, refreshList } = useListRefresh()
 const users = ref<AdminUser[]>([])
@@ -426,7 +431,15 @@ onMounted(() => {
             <TableCell class="px-6 py-4">
               <IdCell :value="user.id" />
             </TableCell>
-            <TableCell class="min-w-[140px] px-6 py-4 text-foreground break-all">{{ user.email }}</TableCell>
+            <TableCell
+              class="min-w-[140px] px-6 text-foreground break-all"
+              :class="user.is_x_customer === true ? 'py-2' : 'py-4'"
+            >
+              {{ user.email }}
+              <span v-if="user.is_x_customer === true" class="admin-x-customer-badge" :title="xBadge.title">
+                <b>X</b> {{ xBadge.label }}
+              </span>
+            </TableCell>
             <TableCell class="min-w-[160px] px-6 py-4 text-muted-foreground break-words">{{ user.display_name || '-' }}</TableCell>
             <TableCell class="px-6 py-4 text-xs">
               <span class="inline-flex rounded-full border px-2.5 py-1 text-xs" :class="statusClass(user.status)">
@@ -563,3 +576,27 @@ onMounted(() => {
     </Dialog>
   </div>
 </template>
+
+<style>
+.admin-x-customer-badge {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: max-content;
+  height: 21px;
+  margin-top: 5px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: #18181b;
+  color: #fff;
+  font-size: 12px;
+  line-height: 1;
+  font-weight: 500;
+  white-space: nowrap;
+  letter-spacing: 0;
+}
+
+.admin-x-customer-badge b {
+  font-weight: 650;
+}
+</style>

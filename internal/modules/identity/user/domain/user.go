@@ -8,6 +8,7 @@ import (
 
 // User 用户表
 type User struct {
+	XPricing              bool         `gorm:"column:x_pricing;not null;default:false;<-:create" json:"-"`   // 只在创建账号时写入，普通资料更新不可切换。
 	ID                    uint         `gorm:"primarykey" json:"id"`                                         // 主键
 	Email                 string       `gorm:"uniqueIndex;not null" json:"email"`                            // 邮箱
 	PasswordHash          string       `gorm:"not null" json:"-"`                                            // 密码哈希（不返回给前端）

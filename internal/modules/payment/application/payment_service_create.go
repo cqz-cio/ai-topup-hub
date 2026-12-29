@@ -69,7 +69,6 @@ func (s *PaymentService) CreatePayment(input CreatePaymentInput) (*CreatePayment
 	var payment *paymentdomain.Payment
 	var order *orderdomain.Order
 	var channel *paymentdomain.PaymentChannel
-	feeRate := decimal.Zero
 	reusedPending := false
 	orderPaidByWallet := false
 	now := time.Now()
@@ -126,7 +125,6 @@ func (s *PaymentService) CreatePayment(input CreatePaymentInput) (*CreatePayment
 					return ErrPaymentChannelConfigInvalid
 				}
 				channel = resolvedChannel
-				feeRate = resolvedFeeRate
 			}
 			if err := validateOrderChannelEligibility(*channel, &lockedOrder); err != nil {
 				return err
@@ -155,6 +153,16 @@ func (s *PaymentService) CreatePayment(input CreatePaymentInput) (*CreatePayment
 					return nil
 				}
 			}
+		}
+
+		if channel != nil && lockedOrder.UserID != 0 && channel.ChannelType == constants.PaymentChannelTypeAlipay && paymentCustomerFeeEnabled(channel, feeConfig.CustomerFeeEnabled) {
+			pricing, err := tx.OrderAlipayPricing(lockedOrder.UserID)
+			if err != nil {
+				return err
+			}
+			orderChannel := *channel
+			waiveXAlipayFee(&orderChannel, pricing.XPricing, feeConfig.CustomerFeeEnabled)
+			channel = &orderChannel
 		}
 
 		if s.walletSvc != nil {
@@ -230,7 +238,7 @@ func (s *PaymentService) CreatePayment(input CreatePaymentInput) (*CreatePayment
 			ChannelType:     channel.ChannelType,
 			InteractionMode: channel.InteractionMode,
 			Amount:          money.FromDecimal(paymentAmount),
-			FeeRate:         money.FromDecimal(feeRate),
+			FeeRate:         money.FromDecimal(channel.FeeRate.Decimal.Round(2)),
 			FixedFee:        money.FromDecimal(fixedFee),
 			FeeAmount:       money.FromDecimal(feeAmount),
 			FeePolicy:       feePolicy,

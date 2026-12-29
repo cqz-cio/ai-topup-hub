@@ -95,6 +95,12 @@ func (s *PaymentService) CreateWalletRechargePayment(input CreateWalletRechargeP
 	if s.settingService != nil {
 		feeConfig = s.settingService.GetPaymentFeeConfig()
 	}
+	// Keep channel validation intact and never change a shared channel or global rate.
+	rechargeChannel := *channel
+	if waiveXAlipayFee(&rechargeChannel, user.XPricing, feeConfig.CustomerFeeEnabled) {
+		channel = &rechargeChannel
+		feeRate, fixedFee = channel.FeeRate.Decimal, channel.FixedFee.Decimal
+	}
 	paymentAmount, feeAmount, feePolicy := calculateChannelPaymentAmounts(amount, channel, feeConfig.CustomerFeeEnabled)
 	currency := strings.ToUpper(strings.TrimSpace(input.Currency))
 	if currency == "" {
