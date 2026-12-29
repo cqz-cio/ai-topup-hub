@@ -8,6 +8,7 @@ import (
 	"os"
 	"regexp"
 
+	xchannel "github.com/dujiao-next/internal/modules/xchannel/transport/http"
 	"github.com/dujiao-next/internal/platform/http/ginutil"
 	"github.com/dujiao-next/internal/platform/http/response"
 	"github.com/gin-gonic/gin"
@@ -48,6 +49,7 @@ func RegisterXEntryRoutes(root gin.IRoutes) {
 		}
 		if c.Request.Method == http.MethodGet {
 			setXEntryCookie(c, key, 1800)
+			xchannel.Invite(c)
 		}
 		c.Redirect(http.StatusFound, "/auth/register#x")
 	}

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	userdomain "github.com/dujiao-next/internal/modules/identity/user/domain"
+	xchannel "github.com/dujiao-next/internal/modules/xchannel/transport/http"
 
 	"github.com/dujiao-next/internal/constants"
 	captcha "github.com/dujiao-next/internal/modules/captcha/contract"
@@ -154,6 +155,7 @@ func (h *UserLoginHandler) register(c *gin.Context, xEntry bool) {
 
 	if xEntry {
 		setXEntryCookie(c, "", -1)
+		xchannel.Registered(c, user.ID)
 	}
 	response.Success(c, gin.H{
 		"user":       userpresenter.NewUserAuthBriefResp(user),

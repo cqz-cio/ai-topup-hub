@@ -9,6 +9,7 @@ import (
 	reportingdomain "github.com/dujiao-next/internal/modules/reporting/domain"
 	reportinghttp "github.com/dujiao-next/internal/modules/reporting/transport/http"
 	settingsstorefront "github.com/dujiao-next/internal/modules/settings/schema/storefront"
+	xchannel "github.com/dujiao-next/internal/modules/xchannel/transport/http"
 	"github.com/dujiao-next/internal/platform/http/ginutil"
 	"github.com/dujiao-next/internal/platform/http/response"
 
@@ -33,6 +34,9 @@ func NewAdminHandler(reader Reader) *AdminHandler {
 }
 
 func (h *AdminHandler) GetOverview(c *gin.Context) {
+	if xchannel.Dashboard(c) {
+		return
+	}
 	input, ok := parseQuery(c)
 	if !ok {
 		return

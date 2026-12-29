@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, RouterView, RouterLink } from 'vue-router'
 import {
   LayoutDashboard,
+  ChartNoAxesCombined,
   LogOut,
   ShoppingBag,
   CreditCard,
@@ -127,6 +128,19 @@ watch(() => route.path, () => {
 
 const navGroups = computed<NavGroup[]>(() => {
   const groups: NavGroup[] = [
+    {
+      id: 'analytics',
+      label: locale.value === 'en-US' ? 'Analytics' : locale.value === 'zh-TW' ? '數據分析' : '数据分析',
+      icon: ChartNoAxesCombined,
+      items: [
+        {
+          label: locale.value === 'en-US' ? 'Channel traffic' : locale.value === 'zh-TW' ? '管道流量統計' : '渠道流量统计',
+          to: '/channel-traffic',
+          icon: ChartNoAxesCombined,
+          permission: 'GET:/admin/dashboard/overview',
+        },
+      ],
+    },
     {
       id: 'products',
       label: t('admin.navGroups.productManagement'),
