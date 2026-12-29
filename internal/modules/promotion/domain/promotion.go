@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"github.com/shopspring/decimal"
 	"time"
 
 	"github.com/dujiao-next/internal/shared/money"
@@ -26,4 +27,10 @@ type Promotion struct {
 // TableName 指定表名
 func (Promotion) TableName() string {
 	return "promotions"
+}
+
+// MerchantFee reserves charges absorbed by the store before a reward is applied.
+type MerchantFee struct {
+	ChannelID   uint
+	Rate, Fixed decimal.Decimal
 }

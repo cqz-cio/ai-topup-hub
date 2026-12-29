@@ -59,6 +59,7 @@ import { defineAsyncComponent, computed, nextTick, onBeforeUnmount, onMounted, r
 import { RouterLink, useRoute } from 'vue-router'
 import { ExternalLink, Minus, X, MessageCircle, Ellipsis, Moon, RotateCcw, Maximize2 } from 'lucide-vue-next'
 import { useAppStore } from '../../stores/app'
+import { usePricingScope } from '../../stores/pricingScope'
 import SupportPet from './SupportPet.vue'
 const PetShowroom = defineAsyncComponent(() => import('./PetShowroom.vue'))
 const showroomOpen = ref(false)
@@ -73,6 +74,7 @@ import { useSupportDrag } from './useSupportDrag'
 import type { SupportLink } from './supportConversation'
 import { askSupport, agentCopy, agentError, getSupportMode, type SupportMode } from './supportApi'
 
+const pricing = usePricingScope()
 const supportMode = ref<SupportMode>('unknown')
 const app = useAppStore(), copy = computed(() => ({ ...getSupportCopy(app.locale), ...agentCopy(app.locale, supportMode.value), name: app.locale === 'en-US' ? 'Pi' : app.locale === 'zh-TW' ? '派總' : '派总' }))
 const route = useRoute()
@@ -234,6 +236,19 @@ async function ask(question: string) {
   messages.value.push({ id: ++messageId, role: 'user', text: value }); input.value = ''; busy.value = true; showTopics.value = false; contactsOpen.value = false
   animate('think'); scrollMessages()
   try {
+    // The independent help service reads the public catalog and cannot quote private prices.
+    if (pricing.xPricingOwner) {
+      const [text, products, orders] = locale === 'en-US'
+        ? ['See your available items and prices in Products. For other questions, contact support below.', 'Products', 'My orders']
+        : locale === 'zh-TW'
+          ? ['請在商品中心查看目前帳戶可購買的商品與價格。其他問題請聯絡下方客服。', '商品中心', '我的訂單']
+          : ['请在商品中心查看当前账号可购买的商品和价格。其他问题请联系下方客服。', '商品中心', '我的订单']
+      messages.value.push({ id: ++messageId, role: 'assistant', text, links: [
+        { label: products, to: '/products' }, { label: orders, to: '/me/orders' },
+      ] })
+      contactsOpen.value = true
+      return
+    }
     const response = await askSupport(value, locale, conversationId, typeof route.params.slug === 'string' ? route.params.slug : '', request.signal)
     if (turn !== generation) return
     if (response.mode === 'model') { modeRequest?.abort(); supportMode.value = 'model' }
@@ -258,6 +273,7 @@ async function copyContact(value: string) {
 onMounted(() => { greetingTimer = setTimeout(() => { greetingVisible.value = false }, 8000) })
 function resetConversation() { generation++; request?.abort(); busy.value = false; conversationId = crypto.randomUUID(); messages.value = []; input.value = ''; showTopics.value = false; contactsOpen.value = false; animate('idle') }
 watch(() => app.locale, resetConversation)
+watch(() => pricing.xPricingOwner, resetConversation)
 watch(() => route.params.slug, resetConversation)
 onBeforeUnmount(() => { generation++; request?.abort(); modeRequest?.abort(); clearTimeout(greetingTimer) })
 </script>

@@ -110,6 +110,9 @@ func (r *ProductStore) List(filter productcontract.ListFilter) ([]productdomain.
 	if filter.IsActive != nil && !filter.OnlyActive {
 		query = query.Where("products.is_active = ?", *filter.IsActive)
 	}
+	if filter.IncludeProductIDs != nil {
+		query = query.Where("products.id IN ?", filter.IncludeProductIDs)
+	}
 	if len(filter.ExcludeProductIDs) > 0 {
 		query = query.Where("products.id NOT IN ?", filter.ExcludeProductIDs)
 	}

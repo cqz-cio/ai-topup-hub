@@ -52,6 +52,7 @@ type MemberLevelPricing interface {
 	GetLevelPricesByProduct(productID uint) ([]memberleveldomain.MemberLevelPrice, error)
 	ResolveMemberPrice(levelID, productID, skuID uint, basePrice decimal.Decimal) (decimal.Decimal, decimal.Decimal)
 	GetUserPrices(userID uint) ([]memberleveldomain.UserPrice, error)
+	XCatalogForUser(userID uint) (memberleveldomain.XCatalog, error)
 }
 
 // LocalProductMappingReader 按本地商品 ID 读取上游映射。
@@ -116,6 +117,9 @@ func isResellerTenant(tenant reseller.TenantContext) bool {
 func (h *PublicHandler) GetProducts(c *gin.Context) {
 	c.Header("Cache-Control", "private, no-store")
 	c.Writer.Header().Add("Vary", "Authorization")
+	if h.serveXCatalog(c, false) {
+		return
+	}
 	level, ok := h.memberLevelForRequest(c)
 	if !ok {
 		return
@@ -175,6 +179,9 @@ func (h *PublicHandler) GetProducts(c *gin.Context) {
 func (h *PublicHandler) GetProductBySlug(c *gin.Context) {
 	c.Header("Cache-Control", "private, no-store")
 	c.Writer.Header().Add("Vary", "Authorization")
+	if h.serveXCatalog(c, true) {
+		return
+	}
 	level, ok := h.memberLevelForRequest(c)
 	if !ok {
 		return

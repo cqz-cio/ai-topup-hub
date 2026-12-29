@@ -4,6 +4,8 @@ const PUBLIC_AUTH_ENDPOINTS = new Set([
   '/auth/login',
   '/auth/login/verify-2fa',
   '/auth/register',
+  '/auth/x/register',
+  '/auth/x/send-verify-code',
   '/auth/send-verify-code',
   '/auth/telegram/login',
   '/auth/telegram/miniapp/login',

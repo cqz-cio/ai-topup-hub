@@ -1,4 +1,5 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { toast } from './useToast'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useCartStore, type CartItem } from '../stores/cart'
@@ -590,6 +591,7 @@ export function useCheckout() {
 
   const canSubmit = computed(() => {
     if (syncingStock.value) return false
+    if (userAuthStore.xPricingOwner && (!preview.value || previewLoading.value || previewError.value)) return false
     if (submitting.value) return false
     if (cartItems.value.length === 0) return false
     if (!manualFormValidation.value.valid) return false
@@ -723,8 +725,17 @@ export function useCheckout() {
           if (buyNowStore.item === item) buyNowStore.setItem({ ...item, ...patch })
         },
       } : cartStore
+      let blocked = ''
       await refreshCartStockSnapshots(target, Number(userAuthStore.user?.id || 0),
-        () => token === userAuthStore.token && requestId === pricingRefreshId)
+        () => token === userAuthStore.token && requestId === pricingRefreshId,
+        userAuthStore.xPricingOwner ? (unavailable, temporary) => {
+          if (!temporary && isBuyNowMode.value && buyNowStore.item === unavailable) buyNowStore.clear()
+          blocked = temporary ? 'cart.accountRetry' : 'cart.accountUnavailable'
+        } : undefined)
+      if (blocked && token === userAuthStore.token && requestId === pricingRefreshId) {
+        toast.info(t(blocked))
+        await router.replace(isBuyNowMode.value ? '/products' : '/cart')
+      }
     } finally {
       if (requestId === pricingRefreshId) syncingStock.value = false
     }

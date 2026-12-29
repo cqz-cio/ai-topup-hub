@@ -11,6 +11,7 @@ import (
 
 // UserProfileResp 用户资料响应
 type UserProfileResp struct {
+	XPricing           bool         `json:"x_pricing,omitempty"`
 	ID                 uint         `json:"id"`
 	Email              string       `json:"email"`
 	Nickname           string       `json:"nickname"`
@@ -29,6 +30,7 @@ func NewUserProfileResp(user *userdomain.User, emailMode, passwordMode string) U
 		return UserProfileResp{}
 	}
 	return UserProfileResp{
+		XPricing:           user.XPricing,
 		ID:                 user.ID,
 		Email:              user.Email,
 		Nickname:           user.DisplayName,
@@ -106,6 +108,7 @@ func NewTelegramBindingResp(identity *externalidentitydomain.Identity, canUnbind
 
 // UserAuthBriefResp 登录/注册返回的精简用户信息
 type UserAuthBriefResp struct {
+	XPricing        bool       `json:"x_pricing,omitempty"`
 	ID              uint       `json:"id"`
 	Email           string     `json:"email"`
 	Nickname        string     `json:"nickname"`
@@ -115,6 +118,7 @@ type UserAuthBriefResp struct {
 // NewUserAuthBriefResp 从 userdomain.User 构造登录/注册精简响应
 func NewUserAuthBriefResp(user *userdomain.User) UserAuthBriefResp {
 	return UserAuthBriefResp{
+		XPricing:        user.XPricing,
 		ID:              user.ID,
 		Email:           user.Email,
 		Nickname:        user.DisplayName,

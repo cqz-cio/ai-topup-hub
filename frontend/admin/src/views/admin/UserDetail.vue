@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { adminAPI, type AdminWalletAccount, type AdminWalletTransaction } from '@/api/admin'
 import type { AdminUser, AdminOrder, AdminPayment, AdminMemberLevel, AdminUserOAuthIdentity } from '@/api/types'
 import IdCell from '@/components/IdCell.vue'
-import UserPricePanel from './components/UserPricePanel.vue'
+import MemberPricing from './components/MemberPricing.vue'
 import ComplianceGuardWrapper from '@/components/ComplianceGuardWrapper.vue'
 import { useComplianceStore } from '@/stores/compliance'
 import { BadgeCheck, Copy, BadgeAlert } from 'lucide-vue-next'
@@ -739,7 +739,7 @@ watch(
       </button>
     </div>
 
-    <UserPricePanel v-if="activeTab === 'prices'" :key="userId" :user-id="userId" :site-currency="siteCurrency" />
+    <MemberPricing v-if="activeTab === 'prices'" :key="userId" :user-id="userId" :site-currency="siteCurrency" />
 
     <div v-if="activeTab === 'orders'" class="rounded-xl border border-border bg-card overflow-x-auto">
       <Table class="min-w-[720px]">

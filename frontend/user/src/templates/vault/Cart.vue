@@ -24,6 +24,14 @@
       <!-- 商品列表 -->
       <div class="grid gap-4">
         <article v-for="item in cartItems" :key="cartItemKey(item)" class="flex gap-4 rounded-xl border bg-card p-4">
+          <div v-if="itemPriceIssue(item)" class="flex w-full items-center justify-between gap-3" role="status">
+            <div>
+              <strong>{{ t(itemPriceIssue(item)) }}</strong>
+              <p v-if="itemPriceIssue(item) === 'cart.accountUnavailable'" class="mt-1 text-sm">{{ t('cart.removeFirst') }}</p>
+            </div>
+            <Button v-if="!checkingPrices" variant="ghost" @click="removeWithUndo(item)">{{ t('cart.remove') }}</Button>
+          </div>
+          <template v-else>
           <RouterLink :to="`/products/${item.slug}`" class="relative grid h-[88px] w-[88px] flex-none place-items-center overflow-hidden rounded-md bg-secondary">
             <img v-if="cartItemImage(item)" :src="cartItemImage(item)" :alt="getLocalizedText(item.title)" loading="lazy" class="absolute inset-0 h-full w-full object-cover" />
             <Package v-else class="h-10 w-10 text-muted-foreground" />
@@ -67,6 +75,7 @@
 
             <div v-if="quantityWarning(item)" class="mt-3 rounded-sm bg-warning/10 px-3 py-2 text-[13px] font-semibold text-warning">{{ quantityWarning(item) }}</div>
           </div>
+          </template>
         </article>
       </div>
 
@@ -80,11 +89,12 @@
           </div>
           <div class="flex items-center justify-between border-t pt-3 font-bold text-foreground">
             <span>{{ t('cart.totalLabel') }}</span>
-            <span class="text-[22px] text-primary tabular-nums">{{ formatPrice(totalAmount, totalCurrency) }}</span>
+            <span class="text-[22px] text-primary tabular-nums">{{ blocked ? t('cart.paused') : formatPrice(totalAmount, totalCurrency) }}</span>
           </div>
         </div>
-        <p class="my-4 rounded-sm border bg-secondary px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">{{ t('cart.disclaimer') }}</p>
-        <Button as-child class="h-11 w-full rounded-full font-bold"><RouterLink to="/checkout">{{ t('cart.checkout') }} <ArrowRight /></RouterLink></Button>
+        <p class="my-4 rounded-sm border bg-secondary px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">{{ cartDisclaimer }}</p>
+        <Button v-if="blocked" :disabled="checkingPrices" variant="outline" class="w-full font-semibold" @click="refreshPricing">{{ t('cart.recheck') }}</Button>
+        <Button v-else as-child class="h-11 w-full rounded-full font-bold"><RouterLink to="/checkout">{{ t('cart.checkout') }} <ArrowRight /></RouterLink></Button>
         <Button as-child variant="outline" class="mt-2.5 h-11 w-full rounded-full font-bold"><RouterLink to="/products">{{ t('cart.emptyAction') }}</RouterLink></Button>
       </aside>
     </div>
@@ -104,7 +114,7 @@ const { t } = useI18n()
 const {
   getLocalizedText, formatPrice, totalCurrency,
   cartItems, totalItems, totalAmount,
-  cartItemKey, cartItemImage, itemSkuDisplay, itemSubtotal, itemUnitPriceAmount, itemStockHint, quantityWarning,
+  blocked, checkingPrices, itemPriceIssue, refreshPricing, cartDisclaimer, cartItemKey, cartItemImage, itemSkuDisplay, itemSubtotal, itemUnitPriceAmount, itemStockHint, quantityWarning,
   itemPurchaseMin, itemMaxQuantity,
   removeWithUndo, updateQty, handleQtyChange,
 } = useCart()

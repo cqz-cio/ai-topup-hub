@@ -1,6 +1,70 @@
 package userauthhttp
 
-import "github.com/gin-gonic/gin"
+import (
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"net/http"
+	"os"
+	"regexp"
+
+	"github.com/dujiao-next/internal/platform/http/ginutil"
+	"github.com/dujiao-next/internal/platform/http/response"
+	"github.com/gin-gonic/gin"
+)
+
+const xEntryCookie = "__Secure-qz-entry"
+
+var inviteShape = regexp.MustCompile(`^[A-Za-z0-9_-]{32}$`)
+
+// Only the digest is configured. Missing, malformed and rotated values fail closed.
+func validXEntry(value string) bool {
+	if !inviteShape.MatchString(value) {
+		return false
+	}
+	expected, err := hex.DecodeString(os.Getenv("QZWEB_X_INVITE_SHA256"))
+	if err != nil || len(expected) != sha256.Size {
+		return false
+	}
+	actual := sha256.Sum256([]byte(value))
+	return subtle.ConstantTimeCompare(actual[:], expected) == 1
+}
+
+func setXEntryCookie(c *gin.Context, value string, seconds int) {
+	http.SetCookie(c.Writer, &http.Cookie{Name: xEntryCookie, Value: value,
+		Path: "/api/v1/auth/x/", MaxAge: seconds, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
+}
+
+// The fragment only selects the existing form. It never grants channel pricing.
+func RegisterXEntryRoutes(root gin.IRoutes) {
+	landing := func(c *gin.Context) {
+		c.Header("Cache-Control", "private, no-store")
+		c.Header("X-Robots-Tag", "noindex, nofollow")
+		c.Header("Referrer-Policy", "no-referrer")
+		key := c.Param("invite")
+		if !validXEntry(key) {
+			c.AbortWithStatus(http.StatusNotFound)
+			return
+		}
+		if c.Request.Method == http.MethodGet {
+			setXEntryCookie(c, key, 1800)
+		}
+		c.Redirect(http.StatusFound, "/auth/register#x")
+	}
+	root.GET("/join/:invite", landing)
+	root.HEAD("/join/:invite", landing)
+}
+
+func requireXEntry(c *gin.Context) {
+	c.Header("Cache-Control", "private, no-store")
+	value, err := c.Cookie(xEntryCookie)
+	if err != nil || !validXEntry(value) {
+		c.Abort()
+		ginutil.RespondError(c, response.CodeForbidden, "error.x_entry_expired", nil)
+		return
+	}
+	c.Next()
+}
 
 // RegisterUserProfileRoutes 注册当前用户资料端点。
 func RegisterUserProfileRoutes(user gin.IRoutes, handler *UserProfileHandler) {
@@ -26,6 +90,7 @@ func RegisterUserVerifyAuthRoutes(auth gin.IRoutes, handler *UserVerifyHandler) 
 		panic("user verify auth routes: required dependency is nil")
 	}
 	auth.POST("/send-verify-code", handler.SendUserVerifyCode)
+	auth.POST("/x/send-verify-code", requireXEntry, handler.sendXRegisterCode)
 }
 
 // RegisterUserRegisterAuthRoutes 注册公开的用户注册端点。
@@ -34,6 +99,7 @@ func RegisterUserRegisterAuthRoutes(auth gin.IRoutes, handler *UserLoginHandler)
 		panic("user register auth routes: required dependency is nil")
 	}
 	auth.POST("/register", handler.UserRegister)
+	auth.POST("/x/register", requireXEntry, handler.registerX)
 }
 
 // RegisterUserLoginAuthRoutes 注册公开的用户登录端点（需附带限流中间件）。

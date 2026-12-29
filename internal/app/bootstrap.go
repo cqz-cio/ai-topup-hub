@@ -2,6 +2,9 @@ package app
 
 import (
 	"errors"
+	paymentapp "github.com/dujiao-next/internal/modules/payment/application"
+	paymentcontract "github.com/dujiao-next/internal/modules/payment/contract"
+	promotiondomain "github.com/dujiao-next/internal/modules/promotion/domain"
 
 	"github.com/dujiao-next/internal/app/container"
 	"github.com/dujiao-next/internal/app/httpserver"
@@ -28,6 +31,17 @@ func BuildRunner(cfg *config.Config, mode string) (*Runner, error) {
 	}
 
 	var services []Service
+	dependencies.MemberRewardsEnabled = rewardEnabled
+	dependencies.OrderService.SetRewardPolicy(rewardEnabled, func() ([]promotiondomain.MerchantFee, error) {
+		channels, _, err := dependencies.PaymentChannelStore.List(paymentcontract.ChannelListFilter{ActiveOnly: true})
+		if err != nil {
+			return nil, err
+		}
+		return paymentapp.OrderMerchantFees(channels, dependencies.SettingService.GetPaymentFeeConfig().CustomerFeeEnabled), nil
+	})
+	if mode == ModeStorefront || mode == ModeWorker || mode == ModeAll {
+		services = append(services, &rewardWorker{c: dependencies})
+	}
 	if dependencies.BSCUSDTService != nil && (mode == ModeAll || mode == ModeWorker || mode == ModeCheckout || mode == ModeStorefront) {
 		services = append(services, &bscUSDTWorker{service: dependencies.BSCUSDTService, network: "bsc"})
 	}

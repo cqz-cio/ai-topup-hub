@@ -79,7 +79,7 @@ const shouldEnforceSkuStock = (product: any, sku: any) => {
   return true
 }
 
-export const refreshCartStockSnapshots = async (cartStore: CartStoreLike, pricingUserId = 0, isCurrent = () => true) => {
+export const refreshCartStockSnapshots = async (cartStore: CartStoreLike, pricingUserId = 0, isCurrent = () => true, onXUnavailable?: (item: CartItem, temporary: boolean) => void) => {
   const items = Array.isArray(cartStore.items) ? cartStore.items : []
   if (items.length === 0) return
 
@@ -88,8 +88,9 @@ export const refreshCartStockSnapshots = async (cartStore: CartStoreLike, pricin
     const slug = String(item.slug || '').trim()
     if (slug) slugSet.add(slug)
   }
-  if (slugSet.size === 0) return
+  if (slugSet.size === 0 && !onXUnavailable) return
 
+  const missing = new Set<string>()
   const productMap = new Map<string, any>()
   const requests = Array.from(slugSet).map(async (slug) => {
     try {
@@ -98,8 +99,9 @@ export const refreshCartStockSnapshots = async (cartStore: CartStoreLike, pricin
       if (product) {
         productMap.set(slug, product)
       }
-    } catch {
-      // 忽略单个商品刷新失败，避免影响整体页面可用性
+    } catch (e: any) {
+      if (e?.status === 404) missing.add(slug)
+      // A transient failure must not erase a saved cart.
     }
   })
 
@@ -108,11 +110,18 @@ export const refreshCartStockSnapshots = async (cartStore: CartStoreLike, pricin
 
   for (const item of items) {
     const slug = String(item.slug || '').trim()
-    if (!slug) continue
     const product = productMap.get(slug)
-    if (!product) continue
+    if (!product) {
+      onXUnavailable?.(item, !!slug && !missing.has(slug))
+      continue
+    }
 
     const activeSkus = resolveActiveSkus(product)
+    if (onXUnavailable && (Number(product.id) !== item.productId || !activeSkus.some((sku: any) =>
+      Number(sku.id) === item.skuId && Number(sku.user_price_amount) > 0))) {
+      onXUnavailable(item, false)
+      continue
+    }
     if (activeSkus.length === 0) continue
 
     const matchedSku = resolveMatchedSku(item, activeSkus)

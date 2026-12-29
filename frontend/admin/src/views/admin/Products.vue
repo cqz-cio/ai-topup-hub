@@ -19,6 +19,7 @@ import ListPagination from '@/components/ListPagination.vue'
 import type { ListFetchOptions } from '@/composables/useListRefresh'
 import { confirmAction } from '@/utils/confirm'
 import ProductEditModal from './components/ProductEditModal.vue'
+import XPricePanel from './components/XPricePanel.vue'
 import MemberPriceModal from './components/MemberPriceModal.vue'
 import { useAdminAuthStore } from '@/stores/auth'
 import { buildAdminCategoryPath, createAdminCategoryMap, createAdminCategoryChildCountMap, flattenAdminCategories, isAdminProductCategorySelectable } from '@/utils/category'
@@ -36,6 +37,18 @@ const router = useRouter()
 
 const showModal = ref(false)
 const auth = useAdminAuthStore()
+const showXPrices = ref(route.query.panel === 'x-prices')
+watch(() => route.query.panel, (next, last) => {
+  if (next === 'x-prices' || last === 'x-prices') showXPrices.value = next === 'x-prices'
+})
+function closeXPrices() {
+  showXPrices.value = false
+  if (route.query.panel === 'x-prices') {
+    const { panel: _panel, ...query } = route.query
+    queueMicrotask(() => void router.replace({ name: 'products', query }))
+  }
+}
+const canReadXPrices = computed(() => auth.hasPermission('GET:/admin/x-prices'))
 const showMemberPrices = ref(false)
 const pricingProductId = ref<number | null>(null)
 const canReadMemberPrices = computed(() => auth.hasPermission('GET:/admin/member-level-prices') && auth.hasPermission('GET:/admin/member-levels'))
@@ -496,10 +509,14 @@ watch(
 </script>
 
 <template>
-  <div class="space-y-6">
+  <XPricePanel v-if="showXPrices && canReadXPrices" :currency="siteCurrency" @back="closeXPrices" />
+  <div v-else class="space-y-6">
     <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <h1 class="text-2xl font-semibold">{{ t('admin.products.title') }}</h1>
-      <Button class="w-full sm:w-auto" @click="openCreateModal">{{ t('admin.products.create') }}</Button>
+      <div class="flex flex-wrap gap-2">
+        <Button v-if="canReadXPrices" variant="outline" @click="showXPrices = true">X 客户价</Button>
+        <Button class="flex-1 sm:flex-none" @click="openCreateModal">{{ t('admin.products.create') }}</Button>
+      </div>
     </div>
 
     <div class="rounded-xl border border-border bg-card p-4 shadow-sm">

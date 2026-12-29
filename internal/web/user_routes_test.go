@@ -18,7 +18,7 @@ func TestUserRouteAllowlistPreservesBusinessPagesAndRejectsUnknownURLs(t *testin
 		"/cart": 200, "/checkout": 200, "/pay": 200, "/redeem": 200, "/me": 200,
 		"/me/profile": 200, "/me/gift-cards": 200, "/reseller": 200, "/reseller/orders/123": 200,
 		"/orders/123": 200, "/recharge-orders/123": 200, "/guest/orders": 200, "/guest/orders/123": 200,
-		"/auth/login": 200, "/auth/register": 200, "/auth/forgot": 200, "/auth/google/callback": 200, "/auth/telegram/callback": 200,
+		"/x": 404, "/x/": 404, "/x/other": 404, "/auth/login": 200, "/auth/register": 200, "/auth/forgot": 200, "/auth/google/callback": 200, "/auth/telegram/callback": 200,
 		"/missing-page": 404, "/cart/extra": 404, "/auth/unknown": 404, "/me/unknown": 404,
 		"/assets/missing.js": 404, "/products/a/b": 404, "/apiary": 404,
 	}
@@ -45,7 +45,7 @@ func TestPublicCartGETAndHEADRemainNonIndexableUncachedShells(t *testing.T) {
 	if err := RegisterUser(r, newUserFS()); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"/cart", "/cart/", "/cart?utm=test", "/cart/?utm=test", "/cart?user_id=1&next=/checkout"} {
+	for _, path := range []string{"/auth/register", "/cart", "/cart/", "/cart?utm=test", "/cart/?utm=test", "/cart?user_id=1&next=/checkout"} {
 		for _, method := range []string{http.MethodGet, http.MethodHead} {
 			t.Run(method+path, func(t *testing.T) {
 				w := httptest.NewRecorder()

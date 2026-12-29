@@ -3,8 +3,8 @@ import type { GoogleCredentialPayload, TelegramAuthPayload, TelegramMiniAppAuthP
 import { GOOGLE_REDIRECT_API_PATHS } from '../utils/googleRedirect'
 
 export const userAuthAPI = {
-    sendVerifyCode: (data: any) => userApi.post('/auth/send-verify-code', data),
-    register: (data: any) => userApi.post('/auth/register', data),
+    sendVerifyCode: (data: any, xEntry = false) => userApi.post(xEntry ? '/auth/x/send-verify-code' : '/auth/send-verify-code', data),
+    register: (data: any, xEntry = false) => userApi.post(xEntry ? '/auth/x/register' : '/auth/register', data),
     login: (data: any) => userApi.post('/auth/login', data),
     verify2FA: (data: { challenge_token: string; code?: string; recovery_code?: string }) =>
         userApi.post('/auth/login/verify-2fa', data),

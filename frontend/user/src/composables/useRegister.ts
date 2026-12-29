@@ -16,6 +16,7 @@ import { useFormValidation, getPasswordStrength } from './useFormValidation'
  */
 export function useRegister() {
   const router = useRouter()
+  const xEntry = computed(() => router.currentRoute.value.hash === '#x')
   const userAuthStore = useUserAuthStore()
   const appStore = useAppStore()
   const { t } = useI18n()
@@ -182,7 +183,7 @@ export function useRegister() {
         email: currentEmail,
         purpose: 'register',
         captcha_payload: getCaptchaPayload(),
-      })
+      }, xEntry.value)
       startCountdown()
       codeSentDialogOpen.value = true
       // A successful verification consumes the challenge; prepare a fresh one for resending.
@@ -221,8 +222,9 @@ export function useRegister() {
         password: password.value,
         code: emailVerificationEnabled.value ? code.value : '',
         agreement_accepted: agreed.value,
-      })
-      router.push('/me/orders')
+      }, xEntry.value)
+      if (userAuthStore.user?.x_pricing) await router.replace('/products')
+      else await router.push('/me/orders')
     } catch (err: any) {
       error.value = err.message || t('auth.register.errors.registerFailed')
     }

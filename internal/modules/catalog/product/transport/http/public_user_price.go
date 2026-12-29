@@ -1,11 +1,16 @@
 package producthttp
 
 import (
+	"errors"
+	productcontract "github.com/dujiao-next/internal/modules/catalog/product/contract"
+	productdomain "github.com/dujiao-next/internal/modules/catalog/product/domain"
 	productpresenter "github.com/dujiao-next/internal/modules/catalog/product/transport/presenter"
+	memberleveldomain "github.com/dujiao-next/internal/modules/memberlevel/domain"
 	"github.com/dujiao-next/internal/platform/http/ginutil"
 	"github.com/dujiao-next/internal/platform/http/response"
 	"github.com/dujiao-next/internal/shared/money"
 	"github.com/gin-gonic/gin"
+	"strings"
 )
 
 func (h *PublicHandler) userPricesForRequest(c *gin.Context) (map[[2]uint]money.Amount, bool) {
@@ -67,4 +72,117 @@ func applyUserProductPrices(product *productpresenter.Product, prices map[[2]uin
 		product.WholesalePrices = nil
 		product.PromotionRules = nil
 	}
+}
+
+type restrictedProductList interface {
+	ListPublicByIDs(categoryID, search string, page, pageSize int, ids []uint) ([]productdomain.Product, int64, error)
+}
+
+// Always select the price book from the verified account. Return false only
+// when the existing ordinary catalog should handle the request.
+func (h *PublicHandler) serveXCatalog(c *gin.Context, detail bool) bool {
+	uid := c.GetUint("user_id")
+	if uid == 0 || h.memberLevels == nil {
+		return false
+	}
+	prices, err := h.memberLevels.XCatalogForUser(uid)
+	if err != nil {
+		ginutil.RespondError(c, response.CodeInternal, "error.product_fetch_failed", err)
+		return true
+	}
+	if prices == nil {
+		return false
+	}
+	tenant := tenantFromRequest(c)
+	if isResellerTenant(tenant) || tenant.Unavailable {
+		ginutil.RespondError(c, response.CodeNotFound, "error.product_not_found", nil)
+		return true
+	}
+	var products []productdomain.Product
+	var total int64
+	page, size := ginutil.ParsePagination(c)
+	if detail {
+		slug := c.Param("slug")
+		if resolver, ok := h.products.(interface{ ResolvePublicSlug(string) (string, error) }); ok {
+			slug, err = resolver.ResolvePublicSlug(slug)
+		}
+		if err == nil {
+			var product *productdomain.Product
+			product, err = h.products.GetPublicBySlugForTenant(tenant, slug)
+			if product != nil {
+				products = []productdomain.Product{*product}
+			}
+		}
+	} else if len(prices) > 0 {
+		reader, ok := h.products.(restrictedProductList)
+		if !ok {
+			ginutil.RespondError(c, response.CodeInternal, "error.product_fetch_failed", nil)
+			return true
+		}
+		ids := make([]uint, 0, len(prices))
+		for id := range prices {
+			ids = append(ids, id)
+		}
+		products, total, err = reader.ListPublicByIDs(c.Query("category_id"), strings.TrimSpace(c.Query("search")), page, size, ids)
+	}
+	if err == nil && len(products) > 0 {
+		err = h.products.ApplyAutoStockCounts(products)
+	}
+	if err != nil {
+		if errors.Is(err, productcontract.ErrNotFound) || errors.Is(err, productcontract.ErrResellerProductNotListed) {
+			ginutil.RespondError(c, response.CodeNotFound, "error.product_not_found", nil)
+		} else {
+			ginutil.RespondError(c, response.CodeInternal, "error.product_fetch_failed", err)
+		}
+		return true
+	}
+	result := make([]productpresenter.Product, 0, len(products))
+	for _, p := range products {
+		item, ok, err := h.xProduct(p, prices)
+		if err != nil {
+			ginutil.RespondError(c, response.CodeInternal, "error.product_fetch_failed", err)
+			return true
+		}
+		if ok {
+			result = append(result, item)
+		}
+	}
+	if !detail {
+		response.SuccessWithPage(c, result, response.BuildPagination(page, size, total))
+		return true
+	}
+	if len(result) != 1 {
+		ginutil.RespondError(c, response.CodeNotFound, "error.product_not_found", nil)
+		return true
+	}
+	result[0].RelatedPosts, _ = h.loadRelatedPostCards(c.Request.Context(), result[0].ID)
+	response.Success(c, result[0])
+	return true
+}
+
+// Filter before computing stock, default selection or promotions. No retail
+// snapshot, tier discount, personal override or hidden SKU travels to the client.
+func (h *PublicHandler) xProduct(p productdomain.Product, prices memberleveldomain.XCatalog) (productpresenter.Product, bool, error) {
+	all := p.SKUs
+	p.SKUs = nil
+	p.WholesalePrices = nil
+	for _, sku := range all {
+		if amount, ok := prices.Price(p.ID, sku.ID); ok && sku.IsActive {
+			sku.PriceAmount = amount
+			p.SKUs = append(p.SKUs, sku)
+		}
+	}
+	if len(p.SKUs) == 0 || !p.IsActive {
+		return productpresenter.Product{}, false, nil
+	}
+	p.PriceAmount = p.SKUs[0].PriceAmount
+	item, err := h.decoratePublicProduct(&p, nil)
+	if err != nil {
+		return productpresenter.Product{}, false, err
+	}
+	item.UserPriceAmount = &item.PriceAmount
+	for n := range item.SKUs {
+		item.SKUs[n].UserPriceAmount = &item.SKUs[n].PriceAmount
+	}
+	return item, true, nil
 }

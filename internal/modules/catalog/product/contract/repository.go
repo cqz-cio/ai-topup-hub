@@ -15,6 +15,7 @@ type ListFilter struct {
 	PageSize           int
 	CategoryID         string
 	CategoryIDs        []uint
+	IncludeProductIDs  []uint // nil means unrestricted, empty means no matches
 	ExcludeProductIDs  []uint
 	Search             string
 	FulfillmentType    string

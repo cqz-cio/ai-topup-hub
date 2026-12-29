@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
+import { usePricingScope } from './pricingScope.ts'
 
 export interface CartItem {
     productId: number
@@ -26,6 +27,7 @@ export interface CartItem {
     userPriceAmount?: string
     promotionPriceAmount?: string
     pricingUserId?: number
+    xPricingOwner?: number
     memberLevelId?: number
     memberDiscountRate?: string
     memberPrices?: Array<{ member_level_id: number; sku_id: number; price_amount: string | number }>
@@ -89,8 +91,8 @@ const clampCartQuantity = (quantity: number, maxPurchaseQuantity?: number, minPu
     return Math.min(normalizedQuantity, maxPurchaseQuantity)
 }
 
-const loadCartItems = (): CartItem[] => {
-    const raw = localStorage.getItem('cart_items')
+const loadCartItems = (key: string): CartItem[] => {
+    const raw = localStorage.getItem(key)
     if (!raw) return []
     try {
         const parsed = JSON.parse(raw)
@@ -130,15 +132,19 @@ const loadCartItems = (): CartItem[] => {
 }
 
 export const useCartStore = defineStore('cart', () => {
-    const items = ref<CartItem[]>(loadCartItems())
+    const auth = usePricingScope()
+    const key = computed(() => auth.xPricingOwner ? 'x_cart_items_' + auth.xPricingOwner : 'cart_items')
+    const items = ref<CartItem[]>(loadCartItems(key.value))
+    watch(key, next => { items.value = loadCartItems(next) }, { flush: 'sync' })
 
     const totalItems = computed(() => items.value.reduce((sum, item) => sum + item.quantity, 0))
 
     const persist = () => {
-        localStorage.setItem('cart_items', JSON.stringify(items.value))
+        localStorage.setItem(key.value, JSON.stringify(items.value))
     }
 
     const addItem = (item: CartItem, quantity = 1) => {
+        if (auth.xPricingOwner && (item.pricingUserId !== auth.xPricingOwner || !item.userPriceAmount)) return
         const normalizedItem: CartItem = {
             ...item,
             productId: Math.trunc(Number(item.productId)),

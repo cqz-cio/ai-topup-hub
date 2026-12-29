@@ -11,6 +11,7 @@ import (
 	"github.com/dujiao-next/internal/i18n"
 	captcha "github.com/dujiao-next/internal/modules/captcha/contract"
 	captchahttp "github.com/dujiao-next/internal/modules/captcha/transport/http"
+	"github.com/dujiao-next/internal/modules/identity/userauth/challenge"
 	"github.com/dujiao-next/internal/platform/http/ginutil"
 	"github.com/dujiao-next/internal/platform/http/response"
 
@@ -64,6 +65,11 @@ type UserSendVerifyCodeRequest struct {
 	CaptchaPayload captchahttp.CaptchaPayloadRequest `json:"captcha_payload"`
 }
 
+func (h *UserVerifyHandler) sendXRegisterCode(c *gin.Context) {
+	c.Request = c.Request.WithContext(challenge.WithXRegistration(c.Request.Context()))
+	h.SendUserVerifyCode(c)
+}
+
 // SendUserVerifyCode 发送用户邮箱验证码。
 func (h *UserVerifyHandler) SendUserVerifyCode(c *gin.Context) {
 	var req UserSendVerifyCodeRequest
@@ -73,7 +79,7 @@ func (h *UserVerifyHandler) SendUserVerifyCode(c *gin.Context) {
 	}
 
 	purpose := strings.ToLower(strings.TrimSpace(req.Purpose))
-	if purpose != constants.VerifyPurposeRegister && purpose != constants.VerifyPurposeReset {
+	if purpose != constants.VerifyPurposeRegister && (purpose != constants.VerifyPurposeReset || challenge.IsXRegistration(c.Request.Context())) {
 		ginutil.RespondError(c, response.CodeBadRequest, "error.verify_purpose_invalid", nil)
 		return
 	}

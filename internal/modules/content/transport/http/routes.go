@@ -5,7 +5,11 @@ import "github.com/gin-gonic/gin"
 // RegisterPublicRoutes 注册公开 Content 路由。
 func RegisterPublicRoutes(public gin.IRoutes, handler *PublicHandler) {
 	public.GET("/posts", handler.GetPosts)
-	public.GET("/posts/:slug", handler.GetPostBySlug)
+	public.GET("/posts/:slug", func(c *gin.Context) {
+		if handler.optionalAuth != nil {
+			handler.optionalAuth(c)
+		}
+	}, handler.GetPostBySlug)
 	public.GET("/banners", handler.GetPublicBanners)
 	public.GET("/post-categories", handler.GetPostCategories)
 }

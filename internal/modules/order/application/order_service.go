@@ -33,6 +33,7 @@ import (
 
 // OrderService 订单服务
 type OrderService struct {
+	rewards                 *rewardPolicy
 	orderStore              ordercontract.Store
 	userRepo                usercontract.Store
 	productRepo             productcontract.Repository
@@ -652,6 +653,11 @@ func (s *OrderService) createOrder(input orderCreateParams) (*orderdomain.Order,
 			}
 			if lockedCoupon == nil {
 				return couponcontract.ErrNotFound
+			}
+			if coupondomain.Reserved(lockedCoupon.Code) || coupondomain.Reserved(result.AppliedCoupon.Code) {
+				if !s.validateReward(tx, input.UserID, lockedCoupon, result) {
+					return couponcontract.ErrUsageLimit
+				}
 			}
 			if lockedCoupon.UsageLimit > 0 && lockedCoupon.UsedCount >= lockedCoupon.UsageLimit {
 				return couponcontract.ErrUsageLimit

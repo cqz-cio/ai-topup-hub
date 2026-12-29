@@ -1,6 +1,10 @@
 package application_test
 
 import (
+	member "github.com/dujiao-next/internal/modules/memberlevel/application"
+	md "github.com/dujiao-next/internal/modules/memberlevel/domain"
+	ms "github.com/dujiao-next/internal/modules/memberlevel/infrastructure/gormstore"
+
 	"errors"
 	"fmt"
 	"sync/atomic"
@@ -303,4 +307,85 @@ func TestCreateOrderSerializesCouponPerUserLimit(t *testing.T) {
 		release,
 		couponcontract.ErrPerUserLimit,
 	)
+}
+
+func (f couponLimitRaceFixture) xService(coupons couponcontract.Repository, usages couponcontract.UsageRepository) *OrderService {
+	prices := member.NewService(ms.NewLevelStore(f.db), ms.NewPriceStore(f.db), ms.NewUserStore(f.db), ms.NewUserPriceStore(f.db))
+	return NewOrderService(OrderServiceOptions{
+		MemberLevelService: prices,
+		OrderStore:         ordergormstore.New(f.db, "test-guest-credential-secret-with-32-bytes"),
+		UserStore:          usergormstore.New(f.db),
+		ProductStore:       productgormstore.NewProductStore(f.db),
+		ProductSKUStore:    productgormstore.NewSKUStore(f.db),
+		CouponStore:        coupons,
+		CouponUsageStore:   usages,
+		PromotionRepo:      promotiongormstore.New(f.db),
+		Queue:              f.queue,
+		ExpireMinutes:      15,
+	})
+}
+
+func TestXManualOrExistingCoupon(t *testing.T) {
+	f := newCouponLimitRaceFixture(t, "x-valid-code", 1, 1)
+	must := func(e error) {
+		t.Helper()
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	must(f.db.AutoMigrate(&md.UserPrice{}, &md.XPrice{}, &coupondomain.Reward{}, &orderdomain.OrderRefundRecord{}))
+	uid := f.users[0].ID
+	must(f.db.Model(&f.sku).Update("cost_price_amount", 50).Error)
+	svc := f.xService(f.couponRepo, f.usageRepo)
+	svc.SetRewardPolicy(func() bool { return true }, func() ([]promotiondomain.MerchantFee, error) { return nil, nil })
+	input := f.input(uid)
+	input.CouponCode = ""
+	first, err := svc.CreateOrder(input)
+	must(err)
+	now := time.Now().UTC()
+	if now.Before(coupondomain.RewardStart) {
+		t.Skip("campaign not yet active")
+	}
+	must(f.db.Model(first).Updates(map[string]any{"status": "delivered", "paid_at": now, "total_amount": 100}).Error)
+	coupons := coupongormstore.New(f.db)
+	must(coupons.SyncRewards(t.Context(), now))
+	old, err := coupons.AvailableRewards(uid, now)
+	must(err)
+	if len(old) != 1 {
+		t.Fatal("missing prior reward")
+	}
+	must(f.db.Exec("update users set x_pricing=1 where id=?", uid).Error)
+	must(f.db.Create(&md.XPrice{ProductID: f.product.ID, PriceAmount: money.FromDecimal(decimal.NewFromInt(120))}).Error)
+	preview := func(code string, want int64) {
+		t.Helper()
+		input.CouponCode = code
+		q, err := svc.PreviewOrder(input)
+		must(err)
+		if !q.TotalAmount.Decimal.Equal(decimal.NewFromInt(want)) {
+			t.Fatalf("expected %d, got %v", want, q.TotalAmount)
+		}
+	}
+	preview("", 115)
+	for _, code := range []string{"missing-code", old[0].Code} {
+		input.CouponCode = code
+		if _, err := svc.PreviewOrder(input); err == nil {
+			t.Fatal("invalid code accepted")
+		}
+	}
+	preview(f.coupon.Code, 110)
+	used, err := svc.CreateOrder(input)
+	must(err)
+	if used.CouponID == nil || *used.CouponID != f.coupon.ID || !used.TotalAmount.Decimal.Equal(decimal.NewFromInt(110)) {
+		t.Fatal("wrong coupon on order")
+	}
+	if _, err := svc.PreviewOrder(input); err == nil {
+		t.Fatal("exhausted code accepted")
+	}
+	preview("", 115)
+	oldOrder, err := svc.CreateOrder(input)
+	must(err)
+	if oldOrder.CouponID == nil || *oldOrder.CouponID != old[0].ID || !oldOrder.TotalAmount.Decimal.Equal(decimal.NewFromInt(115)) {
+		t.Fatal("old reward not applied")
+	}
+	preview("", 120)
 }

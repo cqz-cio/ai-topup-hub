@@ -70,18 +70,18 @@ func NewService(options Options) *Service {
 
 // ListPublic 获取公开商品列表
 func (s *Service) ListPublic(categoryID, search string, page, pageSize int) ([]productdomain.Product, int64, error) {
+	return s.ListPublicByIDs(categoryID, search, page, pageSize, nil)
+}
+
+func (s *Service) ListPublicByIDs(categoryID, search string, page, pageSize int, ids []uint) ([]productdomain.Product, int64, error) {
 	categoryIDs, err := expandPublicCategoryIDs(s.categories, categoryID)
 	if err != nil {
 		return nil, 0, err
 	}
 
 	filter := productcontract.ListFilter{
-		Page:         page,
-		PageSize:     pageSize,
-		CategoryID:   categoryID,
-		CategoryIDs:  categoryIDs,
-		Search:       search,
-		OnlyActive:   true,
+		IncludeProductIDs: ids,
+		Page:              page, PageSize: pageSize, CategoryID: categoryID, CategoryIDs: categoryIDs, Search: search, OnlyActive: true,
 		WithCategory: true,
 	}
 	return s.products.List(filter)

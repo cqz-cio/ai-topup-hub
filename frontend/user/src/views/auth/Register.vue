@@ -203,8 +203,8 @@
         </router-link>
       </div>
     </div>
+    <VerificationCodeSentDialog v-model:open="codeSentDialogOpen" @closed="focusCodeInput" />
   </div>
-  <VerificationCodeSentDialog v-model:open="codeSentDialogOpen" @closed="focusCodeInput" />
 </template>
 
 <script setup lang="ts">

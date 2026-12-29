@@ -417,6 +417,11 @@ func (a userLoginTransportAdapter) Register(email, password, code string, agreem
 	return user, token, expiresAt, mapUserAuthTransportError(err)
 }
 
+func (a userLoginTransportAdapter) RegisterFromX(email, password, code string, agreementAccepted bool) (*userdomain.User, string, time.Time, error) {
+	user, token, expiresAt, err := a.auth.RegisterFromX(email, password, code, agreementAccepted)
+	return user, token, expiresAt, mapUserAuthTransportError(err)
+}
+
 func (a userLoginTransportAdapter) LoginStep1(email, password string, rememberMe bool) (*userauthtransport.AuthLoginResult, error) {
 	res, err := a.auth.LoginStep1(email, password, rememberMe)
 	if err != nil {

@@ -64,13 +64,14 @@ export function useCart() {
 
   const removeWithUndo = (item: CartItem) => {
     const removedItem = { ...item }
+    const owner = userAuthStore.xPricingOwner
     cartStore.removeItem(item.productId, item.skuId)
     toast.info(t('cart.removed'), {
       duration: 5000,
       action: {
         label: t('cart.undo'),
         onClick: () => {
-          cartStore.addItem(removedItem, removedItem.quantity)
+          if (owner === userAuthStore.xPricingOwner) cartStore.addItem(removedItem, removedItem.quantity)
         },
       },
     })
@@ -209,11 +210,28 @@ export function useCart() {
   const quantityWarning = (item: CartItem) => quantityWarnings.value[cartItemKey(item)] || ''
 
   let pricingRequestId = 0
-  const refreshPricing = () => {
+  // Keep the cart intact. Hide stale amounts, including while the first account
+  // lookup is pending. A later successful refresh restores an eligible line.
+  const priceIssues = ref(new Map<string, string>())
+  const checkingPrices = ref(!!userAuthStore.xPricingOwner)
+  const itemPriceIssue = (item: CartItem) => {
+    if (!userAuthStore.xPricingOwner) return ''
+    return checkingPrices.value ? 'cart.checkingPrice' : priceIssues.value.get(cartItemKey(item)) || ''
+  }
+  const blocked = computed(() => cartItems.value.some(item => !!itemPriceIssue(item)))
+  const refreshPricing = async () => {
     const token = userAuthStore.token
     const requestId = ++pricingRequestId
-    return refreshCartStockSnapshots(cartStore, Number(userAuthStore.user?.id || 0),
-      () => requestId === pricingRequestId && token === userAuthStore.token)
+    const current = () => requestId === pricingRequestId && token === userAuthStore.token
+    const issues = new Map<string, string>()
+    await refreshCartStockSnapshots(cartStore, Number(userAuthStore.user?.id || 0), current,
+      userAuthStore.xPricingOwner ? (item, temporary) => {
+        issues.set(cartItemKey(item), temporary ? 'cart.accountRetry' : 'cart.accountUnavailable')
+      } : undefined)
+    if (current()) {
+      priceIssues.value = issues
+      checkingPrices.value = false
+    }
   }
   let pricingTimer: ReturnType<typeof setInterval> | undefined
   const onPricingFocus = () => { void refreshPricing() }
@@ -227,7 +245,10 @@ export function useCart() {
     window.removeEventListener('focus', onPricingFocus)
     if (pricingTimer) clearInterval(pricingTimer)
   })
-  watch(() => userAuthStore.token, () => { void refreshPricing() })
+  watch(() => [userAuthStore.token, userAuthStore.xPricingOwner], () => {
+    checkingPrices.value = !!userAuthStore.xPricingOwner
+    void refreshPricing()
+  })
 
   return {
     // helpers / formatters
@@ -235,6 +256,16 @@ export function useCart() {
     formatPrice,
     totalCurrency,
     // state
+    blocked,
+    checkingPrices,
+    itemPriceIssue,
+    refreshPricing,
+    cartDisclaimer: computed(() => {
+      if (!userAuthStore.xPricingOwner) return t('cart.disclaimer')
+      if (checkingPrices.value) return t('cart.checkingPrice')
+      if (cartItems.value.some(item => itemPriceIssue(item) === 'cart.accountRetry')) return t('cart.accountRetry')
+      return t(blocked.value ? 'cart.accountBlocked' : 'cart.accountPrice')
+    }),
     cartItems,
     totalItems,
     totalAmount,

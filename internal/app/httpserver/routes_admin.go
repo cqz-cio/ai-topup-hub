@@ -184,6 +184,7 @@ func registerAdminRoutes(
 
 	// 会员等级
 	memberleveltransport.RegisterAdminRoutes(authorized, adminMemberLevelHandler)
+	memberleveltransport.RegisterXPriceAdminRoutes(authorized, c.MemberLevelService)
 	memberleveltransport.RegisterUserPriceAdminRoutes(authorized, memberleveltransport.NewUserPriceAdminHandler(c.MemberLevelService))
 
 	// 支付渠道与支付记录

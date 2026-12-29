@@ -9,12 +9,25 @@ import (
 	"github.com/dujiao-next/internal/modules/cart/contract"
 	"github.com/dujiao-next/internal/modules/cart/domain"
 	productdomain "github.com/dujiao-next/internal/modules/catalog/product/domain"
+	memberleveldomain "github.com/dujiao-next/internal/modules/memberlevel/domain"
 	promotionapp "github.com/dujiao-next/internal/modules/promotion/application"
 	promotioncontract "github.com/dujiao-next/internal/modules/promotion/contract"
 )
 
+type XPriceReader interface {
+	XCatalogForUser(userID uint) (memberleveldomain.XCatalog, error)
+}
+
+func (s *Service) catalog(userID uint) (memberleveldomain.XCatalog, error) {
+	if s.pricing == nil {
+		return nil, nil
+	}
+	return s.pricing.XCatalogForUser(userID)
+}
+
 // Service 购物车服务。
 type Service struct {
+	pricing        XPriceReader
 	cartRepo       contract.Repository
 	productRepo    contract.ProductReader
 	productSKURepo contract.SKUReader
@@ -23,8 +36,13 @@ type Service struct {
 }
 
 // NewService 创建购物车服务。
-func NewService(cartRepo contract.Repository, productRepo contract.ProductReader, productSKURepo contract.SKUReader, promotionRepo promotioncontract.Repository, currencyReader contract.CurrencyReader) *Service {
+func NewService(cartRepo contract.Repository, productRepo contract.ProductReader, productSKURepo contract.SKUReader, promotionRepo promotioncontract.Repository, currencyReader contract.CurrencyReader, prices ...XPriceReader) *Service {
+	var pricing XPriceReader
+	if len(prices) > 0 {
+		pricing = prices[0]
+	}
 	return &Service{
+		pricing:        pricing,
 		cartRepo:       cartRepo,
 		productRepo:    productRepo,
 		productSKURepo: productSKURepo,
@@ -39,6 +57,10 @@ func (s *Service) ListByUser(userID uint) ([]ItemDetail, error) {
 		return nil, contract.ErrInvalidItem
 	}
 	items, err := s.cartRepo.ListByUser(userID)
+	if err != nil {
+		return nil, err
+	}
+	prices, err := s.catalog(userID)
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +105,18 @@ func (s *Service) ListByUser(userID uint) ([]ItemDetail, error) {
 		priceCarrier := *product
 		priceCarrier.PriceAmount = sku.PriceAmount
 		unitPrice := sku.PriceAmount
-		if promotionService != nil {
+		if prices != nil {
+			amount, ok := prices.Price(item.ProductID, sku.ID)
+			if !ok {
+				continue
+			}
+			copyProduct, copySKU := *product, *sku
+			copyProduct.PriceAmount, copySKU.PriceAmount = amount, amount
+			copyProduct.SKUs = nil
+			copyProduct.WholesalePrices = nil
+			product, sku = &copyProduct, &copySKU
+			unitPrice = amount
+		} else if promotionService != nil {
 			_, discounted, err := promotionService.ApplyPromotion(&priceCarrier, item.Quantity)
 			if err != nil {
 				return nil, err
@@ -131,6 +164,15 @@ func (s *Service) UpsertItem(input UpsertItemInput) error {
 		return err
 	}
 
+	prices, err := s.catalog(input.UserID)
+	if err != nil {
+		return err
+	}
+	if prices != nil {
+		if _, ok := prices.Price(input.ProductID, sku.ID); !ok {
+			return contract.ErrProductUnavailable
+		}
+	}
 	fulfillmentType := strings.TrimSpace(product.FulfillmentType)
 	if fulfillmentType == "" {
 		fulfillmentType = constants.FulfillmentTypeManual

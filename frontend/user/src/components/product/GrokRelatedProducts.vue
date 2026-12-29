@@ -1,21 +1,23 @@
 <script setup lang="ts">
 import {computed, ref, watch} from 'vue'
 import {RouterLink} from 'vue-router'
-import {api} from '../../api/client'
+import {productAPI} from '../../api/product'
+import {usePricingScope} from '../../stores/pricingScope'
 import {useAppStore} from '../../stores/app'
 import {useLocalized} from '../../composables/useProduct'
 import {relatedProductCluster, otherRelatedProducts} from '../../utils/grokRelatedProducts'
 const props=defineProps<{product: any}>()
 const app=useAppStore()
+const pricing=usePricingScope()
 const {getLocalizedText,formatPrice,siteCurrency}=useLocalized()
 const rows=ref<any[]>([])
 const headings: Record<string,string>={'en-US':'Other Grok plans','zh-TW':'其他 Grok 檔位'}
 const heading=computed(()=>relatedProductCluster(props.product)?.key === 'grok' ? headings[app.locale] || '其他 Grok 档位' : relatedProductCluster(props.product)?.title || '')
-watch(()=>[props.product?.id,props.product?.category?.id,app.isResellerTenant],async(_,__,onCleanup)=>{
+watch(()=>[props.product?.id,props.product?.category?.id,app.isResellerTenant,pricing.xPricingOwner],async(_,__,onCleanup)=>{
   let stale=false;onCleanup(()=>{stale=true});rows.value=[]
   if(app.isResellerTenant || !relatedProductCluster(props.product))return
   try{
-    const response=await api.get('/public/products',{params:{category_id:props.product.category.id,page:1,page_size:100}})
+    const response=await productAPI.list({category_id:props.product.category.id,page:1,page_size:100})
     if(!stale)rows.value=otherRelatedProducts(props.product,response.data.data || [])
   }catch{ /* The product remains usable; no invented or stale recommendation links. */ }
 },{immediate:true})

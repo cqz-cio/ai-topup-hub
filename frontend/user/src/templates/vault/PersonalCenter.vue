@@ -47,6 +47,7 @@
 
         <!-- 概览 -->
         <template v-if="currentSection === 'overview'">
+          <RewardProgress />
           <div class="grid gap-3.5 grid-cols-2 lg:grid-cols-4">
             <div class="flex items-center gap-3 rounded-lg border bg-card p-4">
               <div class="grid h-[42px] w-[42px] flex-none place-items-center rounded-xl bg-primary/10 text-primary"><ShoppingBag class="h-5 w-5" /></div>
@@ -185,6 +186,7 @@
 </template>
 
 <script setup lang="ts">
+import RewardProgress from '@/components/RewardProgress'
 import { useI18n } from 'vue-i18n'
 import { Crown, ShoppingBag, ShieldCheck, Tag } from 'lucide-vue-next'
 import { Badge } from '@/components/ui/badge'
